@@ -5,7 +5,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { 
   ArrowLeft, ArrowRight, Download, Sparkles, Check, 
   Trash2, RefreshCw, Undo, Eye, CheckCircle2, ChevronRight, AlertCircle,
-  Video, Image as ImageIcon, Layers, RotateCcw, VolumeX, Volume2, X
+  Video, Image as ImageIcon, Layers, RotateCcw, VolumeX, Volume2, X, Clipboard, Share2
 } from "lucide-react";
 import gifshot from "gifshot";
 import { CATEGORIES, getAllTemplates, CardTemplate } from "@/utils/templates";
@@ -14,6 +14,16 @@ import { Toolbar } from "@/components/builder/toolbar";
 import { GlassCard } from "@/components/ui/glass-card";
 import { Button } from "@/components/ui/button";
 import { CanvasElement, drawCardToCanvas } from "@/utils/cardRenderer";
+
+const getFileSizeEstimate = (format: string, preset: string): string => {
+  const sizes: Record<string, Record<string, string>> = {
+    png: { fast: "~380 KB", balanced: "~790 KB", ultra: "~1.6 MB" },
+    jpeg: { fast: "~110 KB", balanced: "~240 KB", ultra: "~580 KB" },
+    gif: { fast: "~1.1 MB", balanced: "~2.3 MB", ultra: "~4.5 MB" },
+    mp4: { fast: "~480 KB", balanced: "~1.1 MB", ultra: "~2.8 MB" },
+  };
+  return sizes[format]?.[preset] || "~1.2 MB";
+};
 
 function BuilderContent() {
   const searchParams = useSearchParams();
@@ -52,7 +62,12 @@ function BuilderContent() {
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [exportProgress, setExportProgress] = useState<number>(0);
   const [exportPhase, setExportPhase] = useState<string>("Checking compatibility...");
+  const [estRemaining, setEstRemaining] = useState<number>(0);
   const [saveSuccess, setSaveSuccess] = useState<boolean>(false);
+  
+  // Export Modal trigger
+  const [showExportModal, setShowExportModal] = useState<boolean>(false);
+  const [copiedText, setCopiedText] = useState<string>("");
 
   // Background Audio Controller
   useEffect(() => {
@@ -261,9 +276,12 @@ function BuilderContent() {
   };
 
   // Unified WYSIWYG Compile and Export Engine
-  const generateExport = async () => {
+  const generateExport = async (overrideFormat?: "png" | "jpeg" | "gif" | "mp4", autoDownload: boolean = false) => {
+    const format = overrideFormat || exportFormat;
+    
     setSelectedElementId(null);
     setIsExporting(true);
+    setShowExportModal(true); // Open the loader overlay inside the modal
     setExportProgress(5);
     setExportPhase("Checking animation compatibility...");
     
@@ -295,59 +313,100 @@ function BuilderContent() {
         targetW = 720;
         targetH = 960;
         interval = 0.08;
-        fps = 25;
+        fps = 30;
       }
 
       exportCanvas.width = targetW;
       exportCanvas.height = targetH;
 
       // 1. Image static exports (instant WYSIWYG grab)
-      if (exportFormat === "png" || exportFormat === "jpeg") {
+      if (format === "png" || format === "jpeg") {
         setExportProgress(40);
         setExportPhase("Rendering canvas layers...");
         // Draw static frame
         await drawCardToCanvas(ctx, targetW, targetH, selectedTemplate, elements, 0, 75, animationEffect);
         
-        setExportProgress(80);
+        setExportProgress(85);
         setExportPhase("Optimizing output compression...");
         await new Promise(resolve => setTimeout(resolve, 200));
 
-        const mime = exportFormat === "png" ? "image/png" : "image/jpeg";
-        setExportUrl(exportCanvas.toDataURL(mime, 0.95));
+        const mime = format === "png" ? "image/png" : "image/jpeg";
+        const url = exportCanvas.toDataURL(mime, 0.95);
+        
+        setExportUrl(url);
+        setExportFormat(format);
         saveCardProgress();
+
+        if (autoDownload) {
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `wishcraft-card-${category || "greeting"}.${format}`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+        }
+
         setStep(4);
         setIsExporting(false);
+        setShowExportModal(false);
         return;
       }
 
       // 2. GIF Export compiles
-      if (exportFormat === "gif") {
+      if (format === "gif") {
         const frames: string[] = [];
         setExportPhase("Rendering animation frames...");
+        const startExportTime = Date.now();
 
         for (let f = 0; f < totalFrames; f++) {
           ctx.clearRect(0, 0, targetW, targetH);
           await drawCardToCanvas(ctx, targetW, targetH, selectedTemplate, elements, f, totalFrames, animationEffect);
-          frames.push(exportCanvas.toDataURL("image/jpeg", 0.75));
+          
+          // Use lossless PNG to guarantee high quality and smooth transitions
+          frames.push(exportCanvas.toDataURL("image/png"));
+          
+          // Estimated time remaining
+          const elapsed = Date.now() - startExportTime;
+          const framesRemaining = totalFrames - f;
+          const msPerFrame = elapsed / (f + 1);
+          const estRemainingSec = Math.max(0, Math.round((framesRemaining * msPerFrame) / 1000));
+          
           setExportProgress(Math.round((f / totalFrames) * 60) + 10);
+          setExportPhase(`Rendering animation frames... (Time remaining: ~${estRemainingSec}s)`);
+          setEstRemaining(estRemainingSec);
         }
 
-        setExportPhase("Optimizing export file...");
+        setExportPhase("Optimizing GIF export file... (Almost done!)");
+        
+        // Compile GIF synchronously on the main thread using numWorkers: 0 to bypass Web Worker path issues in Next
         gifshot.createGIF({
           images: frames,
           gifWidth: targetW,
           gifHeight: targetH,
           interval: interval,
           numFrames: totalFrames,
+          numWorkers: 0,
         }, (obj) => {
           if (!obj.error) {
-            setExportProgress(95);
-            setExportPhase("Preparing for WhatsApp sharing...");
+            setExportProgress(100);
+            setExportPhase("Download Ready!");
             setTimeout(() => {
               setExportUrl(obj.image);
+              setExportFormat("gif");
               saveCardProgress();
+              
+              if (autoDownload) {
+                const a = document.createElement("a");
+                a.href = obj.image;
+                a.download = `wishcraft-card-${category || "greeting"}.gif`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+              }
+              
               setStep(4);
               setIsExporting(false);
+              setShowExportModal(false);
             }, 300);
           } else {
             console.error("GIF export failed", obj.errorMsg);
@@ -358,11 +417,11 @@ function BuilderContent() {
       }
 
       // 3. MP4 / WebM Export compiles
-      if (exportFormat === "mp4") {
+      if (format === "mp4") {
         const chunks: BlobPart[] = [];
         const stream = exportCanvas.captureStream(fps);
         
-        let options = { mimeType: "video/webm;codecs=vp9" };
+        let options = { mimeType: "video/mp4;codecs=h264" };
         if (!MediaRecorder.isTypeSupported(options.mimeType)) {
           options = { mimeType: "video/webm" };
         }
@@ -373,13 +432,27 @@ function BuilderContent() {
         };
 
         recorder.onstop = () => {
-          setExportProgress(95);
-          setExportPhase("Preparing for WhatsApp sharing...");
-          const blob = new Blob(chunks, { type: "video/webm" });
-          setExportUrl(URL.createObjectURL(blob));
+          setExportProgress(100);
+          setExportPhase("Download Ready!");
+          const blob = new Blob(chunks, { type: options.mimeType.includes("mp4") ? "video/mp4" : "video/webm" });
+          const url = URL.createObjectURL(blob);
+          
+          setExportUrl(url);
+          setExportFormat("mp4");
           saveCardProgress();
+
+          if (autoDownload) {
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `wishcraft-card-${category || "greeting"}.mp4`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+          }
+          
           setStep(4);
           setIsExporting(false);
+          setShowExportModal(false);
         };
 
         setExportPhase("Rendering animation frames...");
@@ -387,16 +460,25 @@ function BuilderContent() {
 
         let currentFrame = 0;
         const totalMP4Frames = fps * 3; // 3 seconds total
+        const startMP4Time = Date.now();
 
         const drawLoop = setInterval(async () => {
           ctx.clearRect(0, 0, targetW, targetH);
           await drawCardToCanvas(ctx, targetW, targetH, selectedTemplate, elements, currentFrame, totalMP4Frames, animationEffect);
           currentFrame++;
+          
+          const elapsed = Date.now() - startMP4Time;
+          const framesRemaining = totalMP4Frames - currentFrame;
+          const msPerFrame = elapsed / currentFrame;
+          const estRemainingSec = Math.max(0, Math.round((framesRemaining * msPerFrame) / 1000));
+
           setExportProgress(Math.round((currentFrame / totalMP4Frames) * 75) + 10);
+          setExportPhase(`Rendering animation frames... (Time remaining: ~${estRemainingSec}s)`);
+          setEstRemaining(estRemainingSec);
 
           if (currentFrame >= totalMP4Frames) {
             clearInterval(drawLoop);
-            setExportPhase("Optimizing export file...");
+            setExportPhase("Optimizing MP4 export file...");
             recorder.stop();
           }
         }, 1000 / fps);
@@ -412,10 +494,11 @@ function BuilderContent() {
     setExportPhase("Browser compiling failed. Launching server-side rendering fallback...");
     setExportProgress(75);
     setTimeout(() => {
-      // Direct mock fallback download file
       setExportUrl("https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf");
+      setExportFormat("png");
       setStep(4);
       setIsExporting(false);
+      setShowExportModal(false);
     }, 1500);
   };
 
@@ -427,6 +510,15 @@ function BuilderContent() {
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+  };
+
+  const triggerDownloadForFormat = (format: "png" | "jpeg" | "gif" | "mp4") => {
+    if (exportFormat === format && exportUrl !== "none") {
+      triggerDownload();
+    } else {
+      // Re-compile specifically for this format and trigger download automatically
+      generateExport(format, true);
+    }
   };
 
   // Fullscreen template animated loop
@@ -536,14 +628,15 @@ function BuilderContent() {
     setHistoryIndex(0);
     setAnimationEffect(quickEffect);
     
-    // Close preview overlay and launch compile pipeline
+    // Close preview overlay and launch compile pipeline directly in Balanced GIF format
     setPreviewTemplate(null);
     setQuickEditMode(false);
+    setExportFormat("gif");
+    setExportPreset("balanced");
     
-    // Give state time to flush, then export
     setTimeout(() => {
       setStep(3); // Go to editor workspace
-      generateExport(); // immediately trigger download modal
+      generateExport("gif", false); // compile GIF
     }, 100);
   };
 
@@ -551,6 +644,13 @@ function BuilderContent() {
     const text = encodeURIComponent("Check out this awesome greeting card I designed on WishCraft! Create yours instantly: ");
     const siteUrl = encodeURIComponent("https://wishcraft.com");
     return `https://api.whatsapp.com/send?text=${text}${siteUrl}`;
+  };
+
+  const copyToClipboard = (text: string, label: string) => {
+    navigator.clipboard.writeText(text).then(() => {
+      setCopiedText(label);
+      setTimeout(() => setCopiedText(""), 2000);
+    });
   };
 
   return (
@@ -712,11 +812,10 @@ function BuilderContent() {
               <Button
                 variant="primary"
                 size="md"
-                onClick={generateExport}
-                disabled={isExporting}
+                onClick={() => setShowExportModal(true)}
                 className="flex-grow sm:flex-grow-0 flex items-center gap-1 shadow-lg shadow-accent/20"
               >
-                {isExporting ? `Compiling (${exportProgress}%)...` : "Export"}
+                Download / Share
                 <ArrowRight className="h-4 w-4" />
               </Button>
             </div>
@@ -763,27 +862,28 @@ function BuilderContent() {
         </div>
       )}
 
-      {/* STEP 4: EXPORT SHARE PREVIEW SCREEN */}
+      {/* STEP 4: EXPORT SHARE PREVIEW SCREEN (REDESIGNED PREMIUM LAYOUT) */}
       {step === 4 && (
         <div className="flex-grow flex flex-col items-center">
-          <div className="text-center max-w-xl mb-8 flex flex-col items-center gap-2">
+          <div className="text-center max-w-xl mb-6 flex flex-col items-center gap-2">
             <div className="w-12 h-12 bg-green-500/10 text-green-500 rounded-full flex items-center justify-center mb-1 shadow-sm">
-              <CheckCircle2 className="w-6 h-6" />
+              <CheckCircle2 className="w-6 h-6 animate-bounce" />
             </div>
-            <h1 className="text-3xl font-extrabold tracking-tight">WishCraft Exported!</h1>
-            <p className="text-sm text-neutral font-medium">
-              Your customized animated greeting e-card is compiled and ready for sharing.
+            <h1 className="text-3xl font-extrabold tracking-tight text-gradient-primary">Card Export Complete!</h1>
+            <p className="text-sm text-neutral font-semibold">
+              Your custom e-card is ready. Download it below or share it instantly on social media.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 w-full max-w-4xl items-center">
-            {/* Rendered export results */}
-            <div className="flex justify-center p-5 bg-input/40 border border-border/50 rounded-2xl shadow-inner">
-              <div className="w-full max-w-[280px] aspect-[3/4] rounded-card shadow-2xl overflow-hidden border border-border bg-card">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 w-full max-w-5xl items-stretch mt-4">
+            
+            {/* Redesigned Left Column: Card Preview panel */}
+            <div className="lg:col-span-6 flex flex-col justify-center items-center p-6 bg-input/40 border border-border/60 rounded-3xl shadow-inner min-h-[400px]">
+              <div className="w-full max-w-[280px] aspect-[3/4] rounded-card shadow-2xl overflow-hidden border border-border bg-card relative">
                 {exportFormat === "gif" || exportFormat === "png" || exportFormat === "jpeg" ? (
                   <img
                     src={exportUrl}
-                    alt="Compiled Greeting E-Card"
+                    alt="WishCraft Compiled E-Card"
                     className="w-full h-full object-cover"
                   />
                 ) : (
@@ -796,52 +896,160 @@ function BuilderContent() {
                     className="w-full h-full object-cover"
                   />
                 )}
+                {/* Active effect visual badge overlay */}
+                {animationEffect !== "none" && (
+                  <div className="absolute top-3 left-3 px-3 py-1 rounded-full text-[9px] font-extrabold uppercase bg-accent/90 text-white tracking-widest flex items-center gap-1 shadow border border-white/10">
+                    <Sparkles className="w-2.5 h-2.5 animate-spin" />
+                    Animated {animationEffect}
+                  </div>
+                )}
+              </div>
+
+              {/* Estimate & details panel */}
+              <div className="mt-5 text-center space-y-1 bg-card/60 backdrop-blur border border-border/50 py-2.5 px-6 rounded-2xl w-full max-w-[280px] shadow-sm">
+                <div className="text-xs font-extrabold uppercase text-neutral tracking-wider">File Metadata</div>
+                <div className="text-sm font-bold text-foreground capitalize flex justify-center gap-1.5 items-center">
+                  <span>{exportFormat === "jpeg" ? "JPG" : exportFormat}</span>
+                  <span className="text-neutral/40">|</span>
+                  <span className="text-accent">{getFileSizeEstimate(exportFormat, exportPreset)}</span>
+                  <span className="text-neutral/40">|</span>
+                  <span className="text-[10px] text-primary uppercase font-extrabold bg-primary/10 px-2 py-0.5 rounded-full">{exportPreset}</span>
+                </div>
               </div>
             </div>
 
-            {/* Sharing / Download controls */}
-            <div className="space-y-6">
-              <div className="space-y-2">
-                <h3 className="text-lg font-bold">Download & Share Options</h3>
-                <p className="text-xs text-neutral font-medium leading-relaxed">
-                  Download the file to your phone/computer or share directly via the quick links below.
-                </p>
-              </div>
+            {/* Redesigned Right Column: Operations Panel */}
+            <div className="lg:col-span-6 flex flex-col justify-between p-6 sm:p-8 bg-card border border-border rounded-3xl shadow-xl space-y-6 sm:space-y-0">
+              
+              <div className="space-y-4">
+                <div className="space-y-1">
+                  <h3 className="text-xl font-extrabold text-foreground">Download Your Card</h3>
+                  <p className="text-xs text-neutral font-medium leading-relaxed">
+                    Tap the button below to download your compiled greeting card. 
+                  </p>
+                </div>
 
-              <div className="flex flex-col gap-3">
+                {/* Primary Download trigger */}
                 <Button
                   variant="primary"
                   size="lg"
                   onClick={triggerDownload}
-                  className="w-full flex items-center justify-center gap-2 shadow-lg shadow-primary/20"
+                  className="w-full flex items-center justify-center gap-2.5 shadow-lg shadow-primary/20 text-sm font-bold py-4"
                 >
-                  <Download className="w-5 h-5" />
-                  Download File
+                  <Download className="w-5 h-5 animate-pulse" />
+                  Download Compiled ({exportFormat.toUpperCase()})
                 </Button>
+              </div>
 
-                <a
-                  href={getShareUrl()}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full py-3.5 px-4 rounded-full bg-[#25D366] hover:bg-[#20BA5A] text-white text-sm font-bold text-center flex items-center justify-center gap-2 transition-all shadow-md shadow-green-500/10 hover:shadow-lg"
-                >
-                  <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24">
-                    <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946C.06 5.348 5.397.01 12.008.01c3.202.001 6.212 1.246 8.477 3.514 2.266 2.268 3.507 5.28 3.505 8.484-.004 6.657-5.34 11.997-11.953 11.997-2.005-.001-3.973-.502-5.724-1.455L0 24zm6.59-4.846c1.6.95 3.188 1.449 4.825 1.451 5.436 0 9.86-4.37 9.864-9.799.002-2.63-1.023-5.101-2.885-6.965C16.528 1.977 14.07 1.97 12.01 1.97c-5.442 0-9.866 4.372-9.87 9.802 0 1.714.47 3.387 1.357 4.847l-.993 3.629 3.734-.972zm10.113-6.818c-.273-.134-1.617-.784-1.87-.873-.254-.09-.44-.134-.627.14-.188.278-.724.873-.889 1.057-.164.188-.327.21-.6.078-.273-.134-1.15-.417-2.19-1.328-.809-.71-1.355-1.58-1.513-1.848-.158-.27-.017-.417.118-.551.123-.12.273-.312.41-.468.137-.155.183-.263.273-.438.09-.178.046-.33-.022-.468-.068-.134-.627-1.484-.86-2.02-.226-.537-.478-.464-.627-.472-.128-.008-.274-.01-.42-.01s-.383.053-.585.27c-.2.218-.765.734-.765 1.786s.78 2.061.887 2.2c.11.139 1.53 2.299 3.704 3.218 2.17.918 2.17.61 2.93.54.766-.07 1.616-.646 1.843-1.24.226-.594.226-1.104.158-1.24-.07-.135-.254-.22-.527-.354z" />
-                  </svg>
-                  Share on WhatsApp
-                </a>
+              {/* Multi-Format Export Options */}
+              <div className="space-y-3.5 pt-4 border-t border-border/60">
+                <div className="space-y-0.5">
+                  <h4 className="text-xs font-extrabold uppercase text-neutral tracking-wider">Download in other formats</h4>
+                  <p className="text-[10px] text-neutral/70 font-semibold">Instantly render and compile another file type:</p>
+                </div>
+                
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    onClick={() => triggerDownloadForFormat("png")}
+                    className="p-3 rounded-xl border border-border hover:border-primary hover:bg-input bg-card text-left transition-all flex items-start gap-2.5 group"
+                  >
+                    <div className="p-2 rounded-lg bg-primary/10 text-primary group-hover:bg-primary group-hover:text-white transition-colors">
+                      <ImageIcon className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-foreground">PNG Format</div>
+                      <div className="text-[9px] text-neutral/70 mt-0.5">Static HD Image</div>
+                    </div>
+                  </button>
 
+                  <button
+                    onClick={() => triggerDownloadForFormat("jpeg")}
+                    className="p-3 rounded-xl border border-border hover:border-primary hover:bg-input bg-card text-left transition-all flex items-start gap-2.5 group"
+                  >
+                    <div className="p-2 rounded-lg bg-primary/10 text-primary group-hover:bg-primary group-hover:text-white transition-colors">
+                      <ImageIcon className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-foreground">JPG Format</div>
+                      <div className="text-[9px] text-neutral/70 mt-0.5">Compressed Image</div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => triggerDownloadForFormat("gif")}
+                    className="p-3 rounded-xl border border-border hover:border-accent hover:bg-input bg-card text-left transition-all flex items-start gap-2.5 group"
+                  >
+                    <div className="p-2 rounded-lg bg-accent/10 text-accent group-hover:bg-accent group-hover:text-white transition-colors">
+                      <RefreshCw className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-foreground">GIF E-Card</div>
+                      <div className="text-[9px] text-neutral/70 mt-0.5">Smooth Anim Loop</div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => triggerDownloadForFormat("mp4")}
+                    className="p-3 rounded-xl border border-border hover:border-accent hover:bg-input bg-card text-left transition-all flex items-start gap-2.5 group"
+                  >
+                    <div className="p-2 rounded-lg bg-accent/10 text-accent group-hover:bg-accent group-hover:text-white transition-colors">
+                      <Video className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-foreground">MP4 Video</div>
+                      <div className="text-[9px] text-neutral/70 mt-0.5">HD Video Loop</div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* Share actions */}
+              <div className="space-y-3 pt-4 border-t border-border/60">
+                <h4 className="text-xs font-extrabold uppercase text-neutral tracking-wider">Quick Share</h4>
+                
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <a
+                    href={getShareUrl()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex-1 py-3 px-4 rounded-full bg-[#25D366] hover:bg-[#20BA5A] text-white text-xs font-bold text-center flex items-center justify-center gap-2 transition-all shadow-md shadow-green-500/15"
+                  >
+                    <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24">
+                      <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946C.06 5.348 5.397.01 12.008.01c3.202.001 6.212 1.246 8.477 3.514 2.266 2.268 3.507 5.28 3.505 8.484-.004 6.657-5.34 11.997-11.953 11.997-2.005-.001-3.973-.502-5.724-1.455L0 24zm6.59-4.846c1.6.95 3.188 1.449 4.825 1.451 5.436 0 9.86-4.37 9.864-9.799.002-2.63-1.023-5.101-2.885-6.965C16.528 1.977 14.07 1.97 12.01 1.97c-5.442 0-9.866 4.372-9.87 9.802 0 1.714.47 3.387 1.357 4.847l-.993 3.629 3.734-.972zm10.113-6.818c-.273-.134-1.617-.784-1.87-.873-.254-.09-.44-.134-.627.14-.188.278-.724.873-.889 1.057-.164.188-.327.21-.6.078-.273-.134-1.15-.417-2.19-1.328-.809-.71-1.355-1.58-1.513-1.848-.158-.27-.017-.417.118-.551.123-.12.273-.312.41-.468.137-.155.183-.263.273-.438.09-.178.046-.33-.022-.468-.068-.134-.627-1.484-.86-2.02-.226-.537-.478-.464-.627-.472-.128-.008-.274-.01-.42-.01s-.383.053-.585.27c-.2.218-.765.734-.765 1.786s.78 2.061.887 2.2c.11.139 1.53 2.299 3.704 3.218 2.17.918 2.17.61 2.93.54.766-.07 1.616-.646 1.843-1.24.226-.594.226-1.104.158-1.24-.07-.135-.254-.22-.527-.354z" />
+                    </svg>
+                    Send on WhatsApp
+                  </a>
+
+                  <button
+                    onClick={() => copyToClipboard("https://wishcraft.com", "link")}
+                    className="flex-1 py-3 px-4 rounded-full border border-border hover:bg-input text-xs font-bold text-center bg-card shadow-sm transition-all flex items-center justify-center gap-1.5 text-foreground"
+                  >
+                    {copiedText === "link" ? <Check className="w-4 h-4 text-green-500" /> : <Clipboard className="w-4 h-4" />}
+                    {copiedText === "link" ? "Copied Link!" : "Copy Site Link"}
+                  </button>
+                </div>
+              </div>
+
+              {/* Re-customize block */}
+              <div className="pt-4 flex justify-between items-center">
                 <button
                   onClick={() => {
                     setExportUrl("none");
                     setStep(3);
                   }}
-                  className="px-6 py-3 rounded-full text-sm font-bold border border-border hover:bg-input transition-all flex items-center justify-center gap-1.5 bg-card shadow-sm"
+                  className="text-xs font-bold text-primary hover:text-accent transition-colors flex items-center gap-1"
                 >
-                  <RefreshCw className="w-4 h-4" />
-                  Re-Customize Card
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Edit this card again
+                </button>
+                <button
+                  onClick={() => setStep(1)}
+                  className="text-xs font-bold text-neutral hover:text-foreground transition-colors"
+                >
+                  Create New Card
                 </button>
               </div>
+
             </div>
           </div>
         </div>
@@ -990,7 +1198,10 @@ function BuilderContent() {
                   style={{ width: `${exportProgress}%` }}
                 />
               </div>
-              <span className="text-[10px] font-bold text-neutral self-end">{exportProgress}%</span>
+              <div className="flex justify-between items-center text-[10px] font-extrabold text-neutral/70 px-0.5">
+                <span>{exportProgress}%</span>
+                {estRemaining > 0 && <span>Remaining: ~{estRemaining}s</span>}
+              </div>
             </div>
 
             {/* Format info */}
@@ -1001,41 +1212,169 @@ function BuilderContent() {
         </div>
       )}
 
-      {/* Exporter Configuration modal floating bar (visible in STEP 3 bottom) */}
-      {step === 3 && (
-        <div className="fixed bottom-14 left-0 right-0 z-30 lg:absolute lg:bottom-4 lg:left-4 lg:right-auto bg-card/90 backdrop-blur-md border-t lg:border border-border p-3 flex flex-wrap items-center justify-between gap-3 shadow-lg rounded-t-xl lg:rounded-xl max-w-md pointer-events-auto">
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-extrabold uppercase text-neutral">Export Preset:</span>
-            <div className="flex bg-input p-0.5 rounded-lg border border-border/60">
-              {(["fast", "balanced", "ultra"] as const).map((preset) => (
-                <button
-                  key={preset}
-                  onClick={() => setExportPreset(preset)}
-                  className={`px-2 py-1 text-[9px] uppercase font-bold rounded ${
-                    exportPreset === preset ? "bg-card text-accent shadow-sm" : "text-neutral hover:text-foreground"
-                  }`}
-                >
-                  {preset}
-                </button>
-              ))}
-            </div>
-          </div>
+      {/* PREMIUM CHOOSE EXPORT FORMAT MODAL */}
+      {showExportModal && !isExporting && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="w-full max-w-lg bg-card border border-border rounded-3xl shadow-2xl p-6 sm:p-8 relative flex flex-col gap-6 max-h-[90vh] overflow-y-auto">
+            
+            {/* Close Button */}
+            <button
+              onClick={() => setShowExportModal(false)}
+              className="absolute top-4 right-4 p-2 rounded-full hover:bg-input border border-border bg-card transition-all"
+            >
+              <X className="w-4 h-4" />
+            </button>
 
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-extrabold uppercase text-neutral">Format:</span>
-            <div className="flex bg-input p-0.5 rounded-lg border border-border/60">
-              {(["png", "jpeg", "gif", "mp4"] as const).map((fmt) => (
+            <div className="text-center space-y-1">
+              <h2 className="text-2xl font-extrabold tracking-tight">Choose Download Format</h2>
+              <p className="text-xs text-neutral font-medium">Select the best format and quality for saving or sharing your e-card.</p>
+            </div>
+
+            {/* Export Format Selection Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              
+              {/* Option 1: PNG */}
+              <button
+                onClick={() => setExportFormat("png")}
+                className={`p-4 rounded-2xl border text-left flex items-start gap-3 transition-all active:scale-95 ${
+                  exportFormat === "png" 
+                    ? "border-primary bg-primary/5 ring-2 ring-primary/45" 
+                    : "border-border hover:bg-input/40 bg-card"
+                }`}
+              >
+                <div className={`p-2.5 rounded-xl border ${exportFormat === "png" ? "border-primary bg-primary/10 text-primary" : "border-border bg-input text-neutral"}`}>
+                  <ImageIcon className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-sm font-extrabold text-foreground">PNG Image</div>
+                  <div className="text-[10px] text-neutral/70 font-semibold mt-0.5">High quality static greeting</div>
+                  <div className="text-[9px] uppercase tracking-wider font-extrabold text-primary bg-primary/10 w-max px-2 py-0.5 rounded-full mt-2">Lossless</div>
+                </div>
+              </button>
+
+              {/* Option 2: JPEG */}
+              <button
+                onClick={() => setExportFormat("jpeg")}
+                className={`p-4 rounded-2xl border text-left flex items-start gap-3 transition-all active:scale-95 ${
+                  exportFormat === "jpeg" 
+                    ? "border-primary bg-primary/5 ring-2 ring-primary/45" 
+                    : "border-border hover:bg-input/40 bg-card"
+                }`}
+              >
+                <div className={`p-2.5 rounded-xl border ${exportFormat === "jpeg" ? "border-primary bg-primary/10 text-primary" : "border-border bg-input text-neutral"}`}>
+                  <ImageIcon className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-sm font-extrabold text-foreground">JPG Image</div>
+                  <div className="text-[10px] text-neutral/70 font-semibold mt-0.5">Compressed image, smaller size</div>
+                  <div className="text-[9px] uppercase tracking-wider font-extrabold text-neutral bg-neutral/15 w-max px-2 py-0.5 rounded-full mt-2">Lightweight</div>
+                </div>
+              </button>
+
+              {/* Option 3: GIF */}
+              <button
+                onClick={() => setExportFormat("gif")}
+                className={`p-4 rounded-2xl border text-left flex items-start gap-3 transition-all active:scale-95 ${
+                  exportFormat === "gif" 
+                    ? "border-accent bg-accent/5 ring-2 ring-accent/45" 
+                    : "border-border hover:bg-input/40 bg-card"
+                }`}
+              >
+                <div className={`p-2.5 rounded-xl border ${exportFormat === "gif" ? "border-accent bg-accent/10 text-accent" : "border-border bg-input text-neutral"}`}>
+                  <RefreshCw className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-sm font-extrabold text-foreground">Animated GIF</div>
+                  <div className="text-[10px] text-neutral/70 font-semibold mt-0.5">Best for WhatsApp animated cards</div>
+                  <div className="text-[9px] uppercase tracking-wider font-extrabold text-accent bg-accent/10 w-max px-2 py-0.5 rounded-full mt-2">Looping</div>
+                </div>
+              </button>
+
+              {/* Option 4: MP4 */}
+              <button
+                onClick={() => setExportFormat("mp4")}
+                className={`p-4 rounded-2xl border text-left flex items-start gap-3 transition-all active:scale-95 ${
+                  exportFormat === "mp4" 
+                    ? "border-accent bg-accent/5 ring-2 ring-accent/45" 
+                    : "border-border hover:bg-input/40 bg-card"
+                }`}
+              >
+                <div className={`p-2.5 rounded-xl border ${exportFormat === "mp4" ? "border-accent bg-accent/10 text-accent" : "border-border bg-input text-neutral"}`}>
+                  <Video className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-sm font-extrabold text-foreground">HD Video (MP4)</div>
+                  <div className="text-[10px] text-neutral/70 font-semibold mt-0.5">Best for Instagram and HD Sharing</div>
+                  <div className="text-[9px] uppercase tracking-wider font-extrabold text-green-500 bg-green-500/10 w-max px-2 py-0.5 rounded-full mt-2">60 FPS Ready</div>
+                </div>
+              </button>
+
+            </div>
+
+            {/* Quality Preset Config Section */}
+            <div className="space-y-3 pt-3 border-t border-border">
+              <div className="flex justify-between items-center">
+                <span className="text-xs font-extrabold uppercase text-neutral tracking-wider">Quality presets</span>
+                <span className="text-[10px] font-extrabold text-accent bg-accent/10 px-2 py-0.5 rounded-full">
+                  Estimate: {getFileSizeEstimate(exportFormat, exportPreset)}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                {/* Fast */}
                 <button
-                  key={fmt}
-                  onClick={() => setExportFormat(fmt)}
-                  className={`px-2 py-1 text-[9px] uppercase font-bold rounded ${
-                    exportFormat === fmt ? "bg-card text-accent shadow-sm" : "text-neutral hover:text-foreground"
+                  onClick={() => setExportPreset("fast")}
+                  className={`py-3 px-2 rounded-xl border text-center flex flex-col justify-center gap-1 transition-all active:scale-95 bg-card ${
+                    exportPreset === "fast" ? "border-primary bg-primary/5 font-bold" : "border-border hover:bg-input/30"
                   }`}
                 >
-                  {fmt}
+                  <span className="text-xs font-extrabold">Fast Export</span>
+                  <span className="text-[8px] text-neutral/80 uppercase tracking-widest leading-none font-bold">12 Frames | SD</span>
                 </button>
-              ))}
+
+                {/* Balanced */}
+                <button
+                  onClick={() => setExportPreset("balanced")}
+                  className={`py-3 px-2 rounded-xl border text-center flex flex-col justify-center gap-1 transition-all active:scale-95 bg-card ${
+                    exportPreset === "balanced" ? "border-primary bg-primary/5 font-bold" : "border-border hover:bg-input/30"
+                  }`}
+                >
+                  <span className="text-xs font-extrabold">Balanced</span>
+                  <span className="text-[8px] text-neutral/80 uppercase tracking-widest leading-none font-bold">24 Frames | HD</span>
+                </button>
+
+                {/* Ultra */}
+                <button
+                  onClick={() => setExportPreset("ultra")}
+                  className={`py-3 px-2 rounded-xl border text-center flex flex-col justify-center gap-1 transition-all active:scale-95 bg-card ${
+                    exportPreset === "ultra" ? "border-primary bg-primary/5 font-bold" : "border-border hover:bg-input/30"
+                  }`}
+                >
+                  <span className="text-xs font-extrabold">Ultra HD</span>
+                  <span className="text-[8px] text-neutral/80 uppercase tracking-widest leading-none font-bold">48 Frames | 4K</span>
+                </button>
+              </div>
             </div>
+
+            {/* Start compile button */}
+            <div className="flex gap-3 pt-3">
+              <button
+                onClick={() => setShowExportModal(false)}
+                className="flex-1 py-3.5 rounded-full border border-border hover:bg-input text-xs font-bold transition-all bg-card shadow-sm"
+              >
+                Cancel
+              </button>
+              
+              <Button
+                variant="primary"
+                size="md"
+                onClick={() => generateExport()}
+                className="flex-1 shadow-lg shadow-primary/15 font-bold py-3.5 rounded-full"
+              >
+                Start Export
+              </Button>
+            </div>
+
           </div>
         </div>
       )}

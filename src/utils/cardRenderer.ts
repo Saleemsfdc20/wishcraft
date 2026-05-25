@@ -87,24 +87,27 @@ export const drawCardToCanvas = (
           ctx.shadowBlur = glowPulse * scale;
         }
 
-        // Wrap text to element width
+        // Wrap text to element width, supporting manual newlines (\n)
         const contentToDraw = getAnimatedTextContent(el, frameOffset, totalFrames);
-        const words = contentToDraw.split(" ");
-        let line = "";
+        const paragraphs = contentToDraw.split("\n");
         const lines: string[] = [];
         const maxLineWidth = elWidth;
 
-        for (let n = 0; n < words.length; n++) {
-          const testLine = line + words[n] + " ";
-          const metrics = ctx.measureText(testLine);
-          if (metrics.width > maxLineWidth && n > 0) {
-            lines.push(line);
-            line = words[n] + " ";
-          } else {
-            line = testLine;
+        paragraphs.forEach((para) => {
+          const words = para.split(" ");
+          let line = "";
+          for (let n = 0; n < words.length; n++) {
+            const testLine = line + words[n] + " ";
+            const metrics = ctx.measureText(testLine);
+            if (metrics.width > maxLineWidth && n > 0) {
+              lines.push(line);
+              line = words[n] + " ";
+            } else {
+              line = testLine;
+            }
           }
-        }
-        lines.push(line);
+          lines.push(line);
+        });
 
         const lineHeight = el.fontSize * scale * 1.25;
         const startY = -((lines.length - 1) * lineHeight) / 2;
