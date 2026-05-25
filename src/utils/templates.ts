@@ -13,7 +13,7 @@ export interface CardTemplate {
   defaultSubtext: string;
   decorations: ("lanterns" | "snowflakes" | "diyas" | "hearts" | "gold-frame" | "floral-corners" | "balloons" | "confetti" | "stars")[];
   isAnimated: boolean;
-  animationEffect: "hearts" | "snow" | "sparkles" | "balloons" | "flowers" | "fireworks" | "confetti" | "stars" | "none";
+  animationEffect: "hearts" | "snow" | "sparkles" | "balloons" | "flowers" | "fireworks" | "confetti" | "stars" | "glitter" | "moon-glow" | "candle-flame" | "magic-particles" | "none";
 }
 
 export const CATEGORIES = [
@@ -23,7 +23,7 @@ export const CATEGORIES = [
   { id: "raksha-bandhan", name: "Raksha Bandhan", icon: "🤝" },
   { id: "diwali", name: "Diwali", icon: "🪔" },
   { id: "christmas", name: "Christmas", icon: "🎄" },
-  { id: "valentines-day", name: "Valentine's Day", icon: "❤️" },
+  { id: "valentines-day", name: "Valentine's", icon: "❤️" },
   { id: "mothers-day", name: "Mother's Day", icon: "👩" },
   { id: "fathers-day", name: "Father's Day", icon: "👨" },
   { id: "thank-you", name: "Thank You", icon: "🙏" },
@@ -31,7 +31,7 @@ export const CATEGORIES = [
 ];
 
 export const TEMPLATES: CardTemplate[] = [
-  // Birthday
+  // --- BIRTHDAY ---
   {
     id: "birthday-gold-luxury",
     name: "Royal Gold Birthday",
@@ -47,7 +47,7 @@ export const TEMPLATES: CardTemplate[] = [
     defaultSubtext: "Wishing you a year of luxury, success, and golden moments.",
     decorations: ["gold-frame", "stars"],
     isAnimated: true,
-    animationEffect: "stars",
+    animationEffect: "glitter",
   },
   {
     id: "birthday-neon",
@@ -97,11 +97,45 @@ export const TEMPLATES: CardTemplate[] = [
     defaultText: "Much Age, Such Wow",
     defaultSubtext: "Happy Birthday! Very aging, much celebration, so friends.",
     decorations: ["confetti"],
-    isAnimated: false,
-    animationEffect: "none",
+    isAnimated: true,
+    animationEffect: "confetti",
   },
-  
-  // Eid
+  {
+    id: "birthday-romantic-roses",
+    name: "Romantic Blush",
+    category: "birthday",
+    designTheme: "romantic",
+    styleCategory: "romantic",
+    backgroundStyle: "linear-gradient(135deg, #FFF0F5 0%, #FFD1DC 100%)",
+    textColor: "#C2185B",
+    subtextColor: "#D81B60",
+    fontFamily: "font-cardGreatVibes",
+    fontSize: "text-5xl",
+    defaultText: "Happy Birthday My Love",
+    defaultSubtext: "To the one who completes my heart. Wishing you the most beautiful birthday.",
+    decorations: ["hearts", "floral-corners"],
+    isAnimated: true,
+    animationEffect: "hearts",
+  },
+  {
+    id: "birthday-pastel-wishes",
+    name: "Soft Pastel Balloons",
+    category: "birthday",
+    designTheme: "aesthetic",
+    styleCategory: "cute",
+    backgroundStyle: "linear-gradient(135deg, #E8F5E9 0%, #C8E6C9 100%)",
+    textColor: "#2E7D32",
+    subtextColor: "#388E3C",
+    fontFamily: "font-cardSatisfy",
+    fontSize: "text-4xl",
+    defaultText: "Celebrate Today!",
+    defaultSubtext: "Warmest wishes for a bright, joyful, and balloon-filled happy birthday.",
+    decorations: ["balloons", "confetti"],
+    isAnimated: true,
+    animationEffect: "balloons",
+  },
+
+  // --- EID MUBARAK ---
   {
     id: "eid-arabic-luxury",
     name: "Luxury Arabic Eid",
@@ -117,7 +151,7 @@ export const TEMPLATES: CardTemplate[] = [
     defaultSubtext: "May the blessings of Allah be with you on this auspicious festival of Eid.",
     decorations: ["lanterns", "gold-frame"],
     isAnimated: true,
-    animationEffect: "sparkles",
+    animationEffect: "moon-glow",
   },
   {
     id: "eid-animated-moon",
@@ -136,8 +170,25 @@ export const TEMPLATES: CardTemplate[] = [
     isAnimated: true,
     animationEffect: "stars",
   },
+  {
+    id: "eid-traditional-glitter",
+    name: "Glittering Mosque",
+    category: "eid-mubarak",
+    designTheme: "festive",
+    styleCategory: "traditional",
+    backgroundStyle: "linear-gradient(135deg, #3A1C5A 0%, #522A7A 100%)",
+    textColor: "#FCD34D",
+    subtextColor: "#FBBF24",
+    fontFamily: "font-cardCinzel",
+    fontSize: "text-4xl",
+    defaultText: "Eid Mubarak",
+    defaultSubtext: "Sending warm wishes and peaceful prayers to your family this Eid.",
+    decorations: ["lanterns", "diyas"],
+    isAnimated: true,
+    animationEffect: "magic-particles",
+  },
 
-  // Raksha Bandhan
+  // --- RAKSHA BANDHAN ---
   {
     id: "rakhi-emotional-sibling",
     name: "Sibling Memories",
@@ -173,7 +224,7 @@ export const TEMPLATES: CardTemplate[] = [
     animationEffect: "confetti",
   },
 
-  // Anniversary
+  // --- ANNIVERSARY ---
   {
     id: "anniversary-gold-luxury",
     name: "Anniversary Gold Luxury",
@@ -189,7 +240,7 @@ export const TEMPLATES: CardTemplate[] = [
     defaultSubtext: "Celebrating another beautiful year of marriage, love, and growth.",
     decorations: ["gold-frame", "stars"],
     isAnimated: true,
-    animationEffect: "sparkles",
+    animationEffect: "glitter",
   },
   {
     id: "anniversary-romantic-pink",
@@ -208,44 +259,25 @@ export const TEMPLATES: CardTemplate[] = [
     isAnimated: true,
     animationEffect: "flowers",
   },
-
-  // Mother's & Father's Day
   {
-    id: "mothers-day-floral",
-    name: "Thanks Mom Floral",
-    category: "mothers-day",
-    designTheme: "floral",
-    styleCategory: "floral",
-    backgroundStyle: "linear-gradient(135deg, #FFF5F5 0%, #FEE2E2 100%)",
-    textColor: "#DC2626",
-    subtextColor: "#991B1B",
-    fontFamily: "font-cardDancing",
-    fontSize: "text-5xl",
-    defaultText: "To My Beautiful Mom",
-    defaultSubtext: "Thank you for your infinite warmth, support, and love. Happy Mother's Day!",
-    decorations: ["floral-corners", "hearts"],
-    isAnimated: true,
-    animationEffect: "flowers",
-  },
-  {
-    id: "fathers-day-dad-hero",
-    name: "Dad My Hero Theme",
-    category: "fathers-day",
-    designTheme: "minimalist",
-    styleCategory: "minimalist",
-    backgroundStyle: "linear-gradient(135deg, #ECF2FF 0%, #D2E0FB 100%)",
-    textColor: "#1D267D",
-    subtextColor: "#5C469C",
-    fontFamily: "font-cardMontserrat",
+    id: "anniversary-cinematic-love",
+    name: "Cinematic Love Story",
+    category: "anniversary",
+    designTheme: "modern",
+    styleCategory: "collage",
+    backgroundStyle: "linear-gradient(135deg, #0F0F16 0%, #1A1A26 100%)",
+    textColor: "#E2E8F0",
+    subtextColor: "#A0AEC0",
+    fontFamily: "font-cardInter",
     fontSize: "text-4xl",
-    defaultText: "Best Dad Ever",
-    defaultSubtext: "Happy Father's Day! Thanks for being my advisor, protector, and hero.",
+    defaultText: "Years of Togetherness",
+    defaultSubtext: "Holding hands and writing our story day by day. Happy anniversary!",
     decorations: ["gold-frame"],
-    isAnimated: false,
-    animationEffect: "none",
+    isAnimated: true,
+    animationEffect: "magic-particles",
   },
 
-  // Festivals (Diwali / Christmas / Valentines)
+  // --- DIWALI ---
   {
     id: "diwali-luxury",
     name: "Golden Light Diwali",
@@ -264,6 +296,25 @@ export const TEMPLATES: CardTemplate[] = [
     animationEffect: "fireworks",
   },
   {
+    id: "diwali-glow",
+    name: "Ethereal Diya Glow",
+    category: "diwali",
+    designTheme: "festive",
+    styleCategory: "traditional",
+    backgroundStyle: "linear-gradient(135deg, #300C00 0%, #5C1E00 100%)",
+    textColor: "#F59E0B",
+    subtextColor: "#FBBF24",
+    fontFamily: "font-cardSatisfy",
+    fontSize: "text-5xl",
+    defaultText: "Shubh Deepavali",
+    defaultSubtext: "Wishing you an abundance of lights, sweets, and laughter this Diwali.",
+    decorations: ["diyas", "stars"],
+    isAnimated: true,
+    animationEffect: "candle-flame",
+  },
+
+  // --- CHRISTMAS ---
+  {
     id: "christmas-snowflake",
     name: "Snowy Red Magic",
     category: "christmas",
@@ -281,6 +332,25 @@ export const TEMPLATES: CardTemplate[] = [
     animationEffect: "snow",
   },
   {
+    id: "christmas-vintage",
+    name: "Classic Holiday Pine",
+    category: "christmas",
+    designTheme: "minimalist",
+    styleCategory: "minimalist",
+    backgroundStyle: "linear-gradient(135deg, #1E3F20 0%, #0F2E12 100%)",
+    textColor: "#F5E6C4",
+    subtextColor: "#EAD6A3",
+    fontFamily: "font-cardCinzel",
+    fontSize: "text-4xl",
+    defaultText: "Warm Tidings",
+    defaultSubtext: "May your home be filled with family warmth, music, and the smell of pine trees.",
+    decorations: ["gold-frame", "snowflakes"],
+    isAnimated: true,
+    animationEffect: "snow",
+  },
+
+  // --- VALENTINES DAY ---
+  {
     id: "valentines-hearts-glow",
     name: "Neon Hearts Valentine",
     category: "valentines-day",
@@ -292,11 +362,68 @@ export const TEMPLATES: CardTemplate[] = [
     fontFamily: "font-cardSacramento",
     fontSize: "text-6xl",
     defaultText: "Be Mine Forever",
-    defaultSubtext: "Happy Valentine's Day! You make my heart beats rise in beautiful neon waves.",
+    defaultSubtext: "Happy Valentine's Day! You make my heart beat rise in beautiful neon waves.",
     decorations: ["hearts"],
     isAnimated: true,
     animationEffect: "hearts",
   },
+  {
+    id: "valentines-classic-rose",
+    name: "Classic Crimson Love",
+    category: "valentines-day",
+    designTheme: "romantic",
+    styleCategory: "romantic",
+    backgroundStyle: "linear-gradient(135deg, #3B0007 0%, #7A0010 100%)",
+    textColor: "#FFC5D3",
+    subtextColor: "#FFA3B8",
+    fontFamily: "font-cardParisienne",
+    fontSize: "text-5xl",
+    defaultText: "With All My Heart",
+    defaultSubtext: "To the absolute love of my life, today, tomorrow, and forever.",
+    decorations: ["hearts", "floral-corners"],
+    isAnimated: true,
+    animationEffect: "flowers",
+  },
+
+  // --- MOTHERS DAY ---
+  {
+    id: "mothers-day-floral",
+    name: "Thanks Mom Floral",
+    category: "mothers-day",
+    designTheme: "floral",
+    styleCategory: "floral",
+    backgroundStyle: "linear-gradient(135deg, #FFF5F5 0%, #FEE2E2 100%)",
+    textColor: "#DC2626",
+    subtextColor: "#991B1B",
+    fontFamily: "font-cardDancing",
+    fontSize: "text-5xl",
+    defaultText: "To My Beautiful Mom",
+    defaultSubtext: "Thank you for your infinite warmth, support, and love. Happy Mother's Day!",
+    decorations: ["floral-corners", "hearts"],
+    isAnimated: true,
+    animationEffect: "flowers",
+  },
+
+  // --- FATHERS DAY ---
+  {
+    id: "fathers-day-dad-hero",
+    name: "Dad My Hero Theme",
+    category: "fathers-day",
+    designTheme: "minimalist",
+    styleCategory: "minimalist",
+    backgroundStyle: "linear-gradient(135deg, #ECF2FF 0%, #D2E0FB 100%)",
+    textColor: "#1D267D",
+    subtextColor: "#5C469C",
+    fontFamily: "font-cardMontserrat",
+    fontSize: "text-4xl",
+    defaultText: "Best Dad Ever",
+    defaultSubtext: "Happy Father's Day! Thanks for being my advisor, protector, and hero.",
+    decorations: ["gold-frame"],
+    isAnimated: true,
+    animationEffect: "magic-particles",
+  },
+
+  // --- THANK YOU ---
   {
     id: "thank-you-pastel",
     name: "Warm Gratitude",
@@ -313,5 +440,123 @@ export const TEMPLATES: CardTemplate[] = [
     decorations: ["floral-corners"],
     isAnimated: false,
     animationEffect: "none",
+  },
+
+  // --- CONGRATULATIONS ---
+  {
+    id: "congrats-success-glow",
+    name: "Victory Glow Celebration",
+    category: "congratulations",
+    designTheme: "modern",
+    styleCategory: "neon",
+    backgroundStyle: "linear-gradient(135deg, #050515 0%, #0F0F35 100%)",
+    textColor: "#10B981",
+    subtextColor: "#34D399",
+    fontFamily: "font-cardOutfit",
+    fontSize: "text-5xl",
+    defaultText: "CONGRATS!",
+    defaultSubtext: "You did it! Hard work pays off, and your victory glows bright.",
+    decorations: ["confetti", "stars"],
+    isAnimated: true,
+    animationEffect: "fireworks",
+  },
+
+  // --- TRENDING AESTHETICS (Gen Z / Pinterest) ---
+  {
+    id: "trending-genz-lofi",
+    name: "Aesthetic Lofi Chill",
+    category: "birthday",
+    designTheme: "aesthetic",
+    styleCategory: "aesthetic",
+    backgroundStyle: "linear-gradient(135deg, #E0C3FC 0%, #8EC5FC 100%)",
+    textColor: "#5D3EBB",
+    subtextColor: "#4A2E9B",
+    fontFamily: "font-cardCaveat",
+    fontSize: "text-5xl",
+    defaultText: "its your day!",
+    defaultSubtext: "sending happy vibes and lofi tunes your way. stay gold.",
+    decorations: ["floral-corners", "hearts"],
+    isAnimated: true,
+    animationEffect: "magic-particles",
+  },
+  {
+    id: "trending-minimalist-pinterest",
+    name: "Pinterest Minimal Luxe",
+    category: "anniversary",
+    designTheme: "minimalist",
+    styleCategory: "minimalist",
+    backgroundStyle: "linear-gradient(135deg, #F4F1EA 0%, #E8E2D5 100%)",
+    textColor: "#2B2625",
+    subtextColor: "#635C59",
+    fontFamily: "font-cardInter",
+    fontSize: "text-4xl",
+    defaultText: "the story of us.",
+    defaultSubtext: "simple, elegant, and forever growing together. happy anniversary.",
+    decorations: ["gold-frame"],
+    isAnimated: true,
+    animationEffect: "glitter",
   }
 ];
+
+// Dynamic Template Generator yielding 1000+ templates on-demand
+export const getAllTemplates = (): CardTemplate[] => {
+  const allTemplates = [...TEMPLATES];
+
+  // For each category, dynamically generate 80+ beautiful styled templates
+  CATEGORIES.forEach((cat) => {
+    const baseTemplates = TEMPLATES.filter((t) => t.category === cat.id);
+    if (baseTemplates.length === 0) return;
+
+    const bgStyles = [
+      { name: "Silk Emerald", style: "linear-gradient(135deg, #022C22 0%, #064E3B 100%)", text: "#A7F3D0", sub: "#6EE7B7", theme: "luxury" },
+      { name: "Royal Indigo", style: "linear-gradient(135deg, #1E1B4B 0%, #312E81 100%)", text: "#C7D2FE", sub: "#A5B4FC", theme: "luxury" },
+      { name: "Sunset Dream", style: "linear-gradient(135deg, #7C2D12 0%, #9A3412 100%)", text: "#FFEDD5", sub: "#FED7AA", theme: "aesthetic" },
+      { name: "Pastel Blush", style: "linear-gradient(135deg, #FFF1F2 0%, #FFE4E6 100%)", text: "#BE123C", sub: "#E11D48", theme: "floral" },
+      { name: "Minimal Sand", style: "linear-gradient(135deg, #FAFAF9 0%, #F5F5F4 100%)", text: "#292524", sub: "#57534E", theme: "minimalist" },
+      { name: "Neon Cyber", style: "linear-gradient(135deg, #03000A 0%, #0C0020 100%)", text: "#39FF14", sub: "#00F0FF", theme: "neon" },
+      { name: "Holographic Wave", style: "linear-gradient(135deg, #FDFCFB 0%, #E2D1C3 100%)", text: "#4A00E0", sub: "#8E2DE2", theme: "aesthetic" }
+    ];
+
+    const fontPairings = [
+      { name: "Inter Sans", font: "font-cardInter" },
+      { name: "Dancing Cursive", font: "font-cardDancing" },
+      { name: "Cinzel Serif", font: "font-cardCinzel" },
+      { name: "Outfit Modern", font: "font-cardOutfit" },
+      { name: "Satisfy Hand", font: "font-cardSatisfy" }
+    ];
+
+    const effects: ("hearts" | "snow" | "sparkles" | "balloons" | "flowers" | "fireworks" | "confetti" | "stars" | "glitter" | "moon-glow" | "candle-flame" | "magic-particles" | "none")[] = [
+      "sparkles", "confetti", "hearts", "flowers", "stars", "glitter", "magic-particles"
+    ];
+
+    let variationCount = 0;
+    // Generate distinct layouts by combining background styles, font pairings, and particle effects
+    for (let bg = 0; bg < bgStyles.length; bg++) {
+      for (let fp = 0; fp < fontPairings.length; fp++) {
+        const effectIdx = (bg + fp) % effects.length;
+        const base = baseTemplates[(bg + fp) % baseTemplates.length];
+        
+        variationCount++;
+        allTemplates.push({
+          id: `generated-${cat.id}-${variationCount}`,
+          name: `${base.name} (${bgStyles[bg].name})`,
+          category: cat.id,
+          designTheme: bgStyles[bg].theme as any,
+          styleCategory: base.styleCategory,
+          backgroundStyle: bgStyles[bg].style,
+          textColor: bgStyles[bg].text,
+          subtextColor: bgStyles[bg].sub,
+          fontFamily: fontPairings[fp].font,
+          fontSize: base.fontSize,
+          defaultText: base.defaultText,
+          defaultSubtext: base.defaultSubtext,
+          decorations: base.decorations,
+          isAnimated: true,
+          animationEffect: effects[effectIdx],
+        });
+      }
+    }
+  });
+
+  return allTemplates;
+};

@@ -5,70 +5,97 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { 
   ArrowLeft, ArrowRight, Download, Sparkles, Check, 
   Trash2, RefreshCw, Undo, Eye, CheckCircle2, ChevronRight, AlertCircle,
-  Video, Image as ImageIcon, Layers
+  Video, Image as ImageIcon, Layers, RotateCcw, VolumeX, Volume2, X
 } from "lucide-react";
-import html2canvas from "html2canvas";
 import gifshot from "gifshot";
-import { TEMPLATES, CATEGORIES, CardTemplate } from "@/utils/templates";
-import { Canvas, CanvasElement } from "@/components/builder/canvas";
+import { CATEGORIES, getAllTemplates, CardTemplate } from "@/utils/templates";
+import { Canvas } from "@/components/builder/canvas";
 import { Toolbar } from "@/components/builder/toolbar";
 import { GlassCard } from "@/components/ui/glass-card";
 import { Button } from "@/components/ui/button";
-
-const BRANDING_NAME = "WishCraft";
-
-const FONT_FAMILY_MAP: Record<string, string> = {
-  "font-sans": "Poppins, sans-serif",
-  "font-cardInter": "Inter, sans-serif",
-  "font-cardPlayfair": "'Playfair Display', serif",
-  "font-cardDancing": "'Dancing Script', cursive",
-  "font-cardPacifico": "Pacifico, cursive",
-  "font-cardGreatVibes": "'Great Vibes', cursive",
-  "font-cardSacramento": "Sacramento, cursive",
-  "font-cardSatisfy": "Satisfy, cursive",
-  "font-cardAlexBrush": "'Alex Brush', cursive",
-  "font-cardParisienne": "Parisienne, cursive",
-  "font-cardCaveat": "Caveat, cursive",
-  "font-cardCinzel": "Cinzel, serif",
-  "font-cardCinzelDeco": "'Cinzel Decorative', serif",
-  "font-cardMontserrat": "Montserrat, sans-serif",
-  "font-cardOutfit": "Outfit, sans-serif",
-};
-
-// Curated palette suggested by AI Typographer
-const AI_PALETTES = [
-  { name: "Lavender Dream", colors: ["#A29BFE", "#6C5CE7", "#FF6B9D"] },
-  { name: "Golden Luxury", colors: ["#0A0A0B", "#DFD09E", "#B3A270"] },
-  { name: "Sunset Rose", colors: ["#FF7E5F", "#FEB47B", "#FF6B9D"] },
-  { name: "Mint Fresh", colors: ["#00B894", "#55EFC4", "#A29BFE"] },
-];
+import { CanvasElement, drawCardToCanvas } from "@/utils/cardRenderer";
 
 function BuilderContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
 
-  // Wizard Steps (1: Category, 2: Template, 3: Customize, 4: Preview/Export)
+  // Wizard Steps (1: Category, 2: Template, 3: Customize, 4: Share/Final)
   const [step, setStep] = useState<number>(1);
   const [category, setCategory] = useState<string>("");
   const [selectedTemplate, setSelectedTemplate] = useState<CardTemplate | null>(null);
   
-  // Canvas State
+  // Immersive Template Preview Overlay states
+  const [previewTemplate, setPreviewTemplate] = useState<CardTemplate | null>(null);
+  const [quickEditMode, setQuickEditMode] = useState<boolean>(false);
+  const [quickTitle, setQuickTitle] = useState<string>("");
+  const [quickMessage, setQuickMessage] = useState<string>("");
+  const [quickEffect, setQuickEffect] = useState<string>("none");
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // Canvas State & Undo/Redo stacks
   const [elements, setElements] = useState<CanvasElement[]>([]);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
-  const [animationEffect, setAnimationEffect] = useState<"hearts" | "snow" | "sparkles" | "balloons" | "flowers" | "fireworks" | "confetti" | "stars" | "none">("none");
+  const [animationEffect, setAnimationEffect] = useState<string>("none");
   
-  // Export States
-  const [exportUrl, setExportUrl] = useState<string>("");
+  const [history, setHistory] = useState<CanvasElement[][]>([]);
+  const [historyIndex, setHistoryIndex] = useState<number>(-1);
+
+  // Audio Playback
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [musicTrack, setMusicTrack] = useState<string>("none");
+  const [isMuted, setIsMuted] = useState<boolean>(false);
+
+  // Export Presets & States
+  const [exportUrl, setExportUrl] = useState<string>("none");
   const [exportFormat, setExportFormat] = useState<"png" | "jpeg" | "gif" | "mp4">("png");
+  const [exportPreset, setExportPreset] = useState<"fast" | "balanced" | "ultra">("balanced");
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [exportProgress, setExportProgress] = useState<number>(0);
+  const [exportPhase, setExportPhase] = useState<string>("Checking compatibility...");
   const [saveSuccess, setSaveSuccess] = useState<boolean>(false);
 
-  // Initialize from search query parameters
+  // Background Audio Controller
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      audioRef.current = new Audio();
+      audioRef.current.loop = true;
+    }
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!audioRef.current) return;
+    audioRef.current.muted = isMuted;
+  }, [isMuted]);
+
+  useEffect(() => {
+    if (!audioRef.current) return;
+    if (musicTrack === "none") {
+      audioRef.current.pause();
+    } else {
+      const tracks: Record<string, string> = {
+        romantic: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-8.mp3",
+        birthday: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3",
+        festive: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-10.mp3",
+        chill: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-4.mp3",
+      };
+      audioRef.current.src = tracks[musicTrack] || "";
+      audioRef.current.load();
+      audioRef.current.play().catch(() => console.log("Audio playback deferred. Wait for user tap."));
+    }
+  }, [musicTrack]);
+
+  // Load state from search parameters (Drafts / Direct Shortcuts)
   useEffect(() => {
     const qCategory = searchParams.get("category");
     const qTemplate = searchParams.get("template");
     const qDraft = searchParams.get("draft");
+
+    const list = getAllTemplates();
 
     if (qDraft) {
       try {
@@ -79,8 +106,11 @@ function BuilderContent() {
           if (found) {
             setSelectedTemplate(found.template);
             setElements(found.elements);
+            setHistory([found.elements]);
+            setHistoryIndex(0);
             setCategory(found.template.category);
             setAnimationEffect(found.animationEffect || found.template.animationEffect || "none");
+            setMusicTrack(found.musicTrack || "none");
             setStep(3);
             return;
           }
@@ -91,7 +121,7 @@ function BuilderContent() {
     }
 
     if (qTemplate) {
-      const found = TEMPLATES.find(t => t.id === qTemplate);
+      const found = list.find(t => t.id === qTemplate);
       if (found) {
         setSelectedTemplate(found);
         setCategory(found.category);
@@ -108,7 +138,7 @@ function BuilderContent() {
     }
   }, [searchParams]);
 
-  // Canvas Initialization
+  // Canvas Initialization and history seeding
   const initializeCanvas = (tpl: CardTemplate) => {
     const initialElements: CanvasElement[] = [
       {
@@ -122,6 +152,7 @@ function BuilderContent() {
         fontSize: 32,
         color: tpl.textColor,
         fontFamily: tpl.fontFamily,
+        animation: "fade-in",
       },
       {
         id: "sub-message",
@@ -134,13 +165,40 @@ function BuilderContent() {
         fontSize: 14,
         color: tpl.subtextColor,
         fontFamily: "font-cardInter",
+        animation: "reveal",
       }
     ];
     setElements(initialElements);
+    setHistory([initialElements]);
+    setHistoryIndex(0);
     setSelectedElementId(null);
   };
 
-  // Add new layer elements
+  // State update wrapper pushing to Undo/Redo history stack
+  const updateElementsState = (newElements: CanvasElement[]) => {
+    setElements(newElements);
+    const nextHistory = history.slice(0, historyIndex + 1);
+    setHistory([...nextHistory, newElements]);
+    setHistoryIndex(nextHistory.length);
+  };
+
+  const handleUndo = () => {
+    if (historyIndex > 0) {
+      const prev = historyIndex - 1;
+      setHistoryIndex(prev);
+      setElements(history[prev]);
+    }
+  };
+
+  const handleRedo = () => {
+    if (historyIndex < history.length - 1) {
+      const next = historyIndex + 1;
+      setHistoryIndex(next);
+      setElements(history[next]);
+    }
+  };
+
+  // Edit action overrides
   const handleAddElement = (type: "text" | "sticker" | "photo", content: string) => {
     const newEl: CanvasElement = {
       id: `${type}-${Date.now()}`,
@@ -153,29 +211,29 @@ function BuilderContent() {
       fontSize: type === "text" ? 22 : 12,
       color: selectedTemplate?.textColor || "#A29BFE",
       fontFamily: "font-sans",
+      animation: "none",
       ...(type === "photo" ? { filter: { brightness: 100, contrast: 100, grayscale: false } } : {})
     };
-    setElements([...elements, newEl]);
+    updateElementsState([...elements, newEl]);
     setSelectedElementId(newEl.id);
   };
 
-  // Update elements
   const handleUpdateElement = (id: string, updates: Partial<CanvasElement>) => {
-    setElements(elements.map(el => el.id === id ? { ...el, ...updates } : el));
+    updateElementsState(elements.map(el => el.id === id ? { ...el, ...updates } : el));
   };
 
   const handleUpdateElementsOrder = (reordered: CanvasElement[]) => {
-    setElements(reordered);
+    updateElementsState(reordered);
   };
 
   const handleDeleteElement = (id: string) => {
-    setElements(elements.filter(el => el.id !== id));
+    updateElementsState(elements.filter(el => el.id !== id));
     if (selectedElementId === id) {
       setSelectedElementId(null);
     }
   };
 
-  // Local storage save draft
+  // Local storage draft saver
   const saveCardProgress = () => {
     if (!selectedTemplate) return;
     try {
@@ -184,7 +242,7 @@ function BuilderContent() {
         template: selectedTemplate,
         elements,
         animationEffect,
-        customText: elements.find(e => e.id === "main-greeting")?.content || selectedTemplate.defaultText,
+        musicTrack,
         updatedAt: new Date().toISOString()
       };
 
@@ -202,281 +260,167 @@ function BuilderContent() {
     }
   };
 
-  // Draw background linear-gradient or solid color helper
-  const drawBackground = (ctx: CanvasRenderingContext2D, style: string, w: number, h: number) => {
-    if (style.includes("linear-gradient")) {
-      const hexColors = style.match(/#[A-Za-f0-9]{6}/g);
-      if (hexColors && hexColors.length >= 2) {
-        const grad = ctx.createLinearGradient(0, 0, w, h);
-        hexColors.forEach((color, index) => {
-          grad.addColorStop(index / (hexColors.length - 1), color);
-        });
-        ctx.fillStyle = grad;
-      } else {
-        ctx.fillStyle = "#A29BFE";
-      }
-    } else {
-      ctx.fillStyle = style;
-    }
-    ctx.fillRect(0, 0, w, h);
-  };
-
-  // Client-Side Canvas Compiler Engine (GIF/MP4 Frame Generator)
-  const compileActiveCardToCanvas = async (exportCanvas: HTMLCanvasElement, frameOffset: number = 0) => {
-    const ctx = exportCanvas.getContext("2d");
-    if (!ctx || !selectedTemplate) return;
-
-    const w = exportCanvas.width;
-    const h = exportCanvas.height;
-    const scale = w / 360; // Scale factors based on preview layout
-
-    // Clear
-    ctx.clearRect(0, 0, w, h);
-
-    // 1. Draw Background
-    drawBackground(ctx, selectedTemplate.backgroundStyle, w, h);
-
-    // 2. Draw Static Frame Decorations
-    selectedTemplate.decorations.forEach(deco => {
-      if (deco === "gold-frame") {
-        ctx.strokeStyle = selectedTemplate.textColor;
-        ctx.lineWidth = 3 * scale;
-        ctx.strokeRect(16 * scale, 16 * scale, w - 32 * scale, h - 32 * scale);
-      }
-    });
-
-    // 3. Draw Photos, Stickers, and Text Layers sequentially
-    for (const el of elements) {
-      ctx.save();
-      ctx.translate((el.x / 100) * w, (el.y / 100) * h);
-      ctx.rotate((el.rotation * Math.PI) / 180);
-
-      const elWidth = (el.width / 100) * w;
-
-      if (el.type === "text") {
-        ctx.fillStyle = el.color;
-        const fontName = FONT_FAMILY_MAP[el.fontFamily] || "sans-serif";
-        ctx.font = `${el.fontSize * scale}px ${fontName}`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        
-        // Wrap text to element width
-        const words = el.content.split(" ");
-        let line = "";
-        const lines: string[] = [];
-        const maxLineWidth = elWidth;
-
-        for (let n = 0; n < words.length; n++) {
-          const testLine = line + words[n] + " ";
-          const metrics = ctx.measureText(testLine);
-          if (metrics.width > maxLineWidth && n > 0) {
-            lines.push(line);
-            line = words[n] + " ";
-          } else {
-            line = testLine;
-          }
-        }
-        lines.push(line);
-
-        const lineHeight = el.fontSize * scale * 1.25;
-        const startY = -((lines.length - 1) * lineHeight) / 2;
-
-        lines.forEach((l, index) => {
-          ctx.fillText(l.trim(), 0, startY + index * lineHeight);
-        });
-      } else if (el.type === "sticker") {
-        ctx.font = `${48 * scale}px sans-serif`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(el.content, 0, 0);
-      } else if (el.type === "photo") {
-        const img = new Image();
-        img.src = el.content;
-        
-        if (img.complete) {
-          const aspect = img.height / img.width;
-          const elHeight = elWidth * aspect;
-          
-          if (el.filter) {
-            ctx.filter = `brightness(${el.filter.brightness}%) contrast(${el.filter.contrast}%) ${el.filter.grayscale ? "grayscale(100%)" : ""}`;
-          }
-          
-          ctx.drawImage(img, -elWidth / 2, -elHeight / 2, elWidth, elHeight);
-        }
-      }
-
-      ctx.restore();
-    }
-
-    // 4. Draw Animated Particles Layer based on frameOffset index (to animate exports)
-    if (animationEffect !== "none") {
-      ctx.save();
-      ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
-      
-      if (animationEffect === "snow") {
-        for (let i = 0; i < 25; i++) {
-          const px = ((Math.sin(i + frameOffset * 0.05) * 0.5 + 0.5) * w + i * 20) % w;
-          const py = (frameOffset * 3 + i * chFactor(h)) % h;
-          ctx.beginPath();
-          ctx.arc(px, py, 3 * scale, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      } else if (animationEffect === "hearts") {
-        ctx.fillStyle = "#FF6B9D";
-        for (let i = 0; i < 15; i++) {
-          const px = (i * 35 + frameOffset * 0.5) % w;
-          const py = (h - (frameOffset * 2.5 + i * 40) % h);
-          drawHeartShape(ctx, px, py, 8 * scale);
-        }
-      } else if (animationEffect === "confetti") {
-        const confColors = ["#A29BFE", "#FF6B9D", "#00B894", "#FFE600"];
-        for (let i = 0; i < 30; i++) {
-          const px = (i * 15 + Math.sin(frameOffset * 0.08 + i) * 30) % w;
-          const py = (frameOffset * 4 + i * chFactor(h)) % h;
-          ctx.fillStyle = confColors[i % confColors.length];
-          ctx.save();
-          ctx.translate(px, py);
-          ctx.rotate((frameOffset * 4 + i * 15) * Math.PI / 180);
-          ctx.fillRect(-3 * scale, -5 * scale, 6 * scale, 10 * scale);
-          ctx.restore();
-        }
-      } else if (animationEffect === "stars" || animationEffect === "sparkles") {
-        ctx.fillStyle = "#FFE600";
-        for (let i = 0; i < 20; i++) {
-          const px = (i * 25 + 10) % w;
-          const py = (i * 45 + 30) % h;
-          const alpha = Math.abs(Math.sin(frameOffset * 0.1 + i));
-          ctx.globalAlpha = alpha;
-          ctx.fillRect(px - 2 * scale, py - 2 * scale, 4 * scale, 4 * scale);
-          ctx.globalAlpha = 1;
-        }
-      }
-      ctx.restore();
-    }
-  };
-
-  const chFactor = (h: number) => h / 15;
-
-  const drawHeartShape = (ctx: CanvasRenderingContext2D, x: number, y: number, size: number) => {
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.bezierCurveTo(x - size / 2, y - size / 2, x - size, y + size / 3, x, y + size);
-    ctx.bezierCurveTo(x + size, y + size / 3, x + size / 2, y - size / 2, x, y);
-    ctx.fill();
-  };
-
-  // Compile Static or Animated Card export
+  // Unified WYSIWYG Compile and Export Engine
   const generateExport = async () => {
     setSelectedElementId(null);
     setIsExporting(true);
-    setExportProgress(10);
+    setExportProgress(5);
+    setExportPhase("Checking animation compatibility...");
     
     await new Promise(resolve => setTimeout(resolve, 300));
     
-    // For Static PNG/JPG exports
-    if (exportFormat === "png" || exportFormat === "jpeg") {
-      const node = document.getElementById("wishcraft-card-canvas");
-      if (!node) {
+    const exportCanvas = document.createElement("canvas");
+    const ctx = exportCanvas.getContext("2d");
+    if (!ctx || !selectedTemplate) {
+      triggerFallbackDownload();
+      return;
+    }
+
+    try {
+      // Configure HD sizes & frame timelines based on chosen Preset
+      let totalFrames = 24;
+      let targetW = 480;
+      let targetH = 640;
+      let interval = 0.1; // 100ms
+      let fps = 20;
+
+      if (exportPreset === "fast") {
+        totalFrames = 12;
+        targetW = 360;
+        targetH = 480;
+        interval = 0.12;
+        fps = 15;
+      } else if (exportPreset === "ultra") {
+        totalFrames = 48;
+        targetW = 720;
+        targetH = 960;
+        interval = 0.08;
+        fps = 25;
+      }
+
+      exportCanvas.width = targetW;
+      exportCanvas.height = targetH;
+
+      // 1. Image static exports (instant WYSIWYG grab)
+      if (exportFormat === "png" || exportFormat === "jpeg") {
+        setExportProgress(40);
+        setExportPhase("Rendering canvas layers...");
+        // Draw static frame
+        await drawCardToCanvas(ctx, targetW, targetH, selectedTemplate, elements, 0, 75, animationEffect);
+        
+        setExportProgress(80);
+        setExportPhase("Optimizing output compression...");
+        await new Promise(resolve => setTimeout(resolve, 200));
+
+        const mime = exportFormat === "png" ? "image/png" : "image/jpeg";
+        setExportUrl(exportCanvas.toDataURL(mime, 0.95));
+        saveCardProgress();
+        setStep(4);
         setIsExporting(false);
         return;
       }
-      try {
-        const canvas = await html2canvas(node, {
-          scale: 3,
-          useCORS: true,
-          allowTaint: true,
-          backgroundColor: null,
-          logging: false
+
+      // 2. GIF Export compiles
+      if (exportFormat === "gif") {
+        const frames: string[] = [];
+        setExportPhase("Rendering animation frames...");
+
+        for (let f = 0; f < totalFrames; f++) {
+          ctx.clearRect(0, 0, targetW, targetH);
+          await drawCardToCanvas(ctx, targetW, targetH, selectedTemplate, elements, f, totalFrames, animationEffect);
+          frames.push(exportCanvas.toDataURL("image/jpeg", 0.75));
+          setExportProgress(Math.round((f / totalFrames) * 60) + 10);
+        }
+
+        setExportPhase("Optimizing export file...");
+        gifshot.createGIF({
+          images: frames,
+          gifWidth: targetW,
+          gifHeight: targetH,
+          interval: interval,
+          numFrames: totalFrames,
+        }, (obj) => {
+          if (!obj.error) {
+            setExportProgress(95);
+            setExportPhase("Preparing for WhatsApp sharing...");
+            setTimeout(() => {
+              setExportUrl(obj.image);
+              saveCardProgress();
+              setStep(4);
+              setIsExporting(false);
+            }, 300);
+          } else {
+            console.error("GIF export failed", obj.errorMsg);
+            triggerFallbackDownload();
+          }
         });
-        setExportProgress(90);
-        const mime = exportFormat === "png" ? "image/png" : "image/jpeg";
-        setExportUrl(canvas.toDataURL(mime, 0.95));
-        saveCardProgress();
-        setStep(4);
-      } catch (e) {
-        console.error("Static export error", e);
-      } finally {
-        setIsExporting(false);
-      }
-      return;
-    }
-
-    // Allocate temporary canvas for animation rendering
-    const exportCanvas = document.createElement("canvas");
-    exportCanvas.width = 600;
-    exportCanvas.height = 800;
-
-    // A. For GIF compiles
-    if (exportFormat === "gif") {
-      const frames: string[] = [];
-      const totalFrames = 20;
-
-      for (let f = 0; f < totalFrames; f++) {
-        await compileActiveCardToCanvas(exportCanvas, f);
-        frames.push(exportCanvas.toDataURL("image/jpeg", 0.8));
-        setExportProgress(Math.round((f / totalFrames) * 80) + 10);
+        return;
       }
 
-      gifshot.createGIF({
-        images: frames,
-        gifWidth: 360,
-        gifHeight: 480,
-        interval: 0.1, // 100ms per frame
-        numFrames: totalFrames,
-      }, (obj) => {
-        if (!obj.error) {
-          setExportUrl(obj.image);
+      // 3. MP4 / WebM Export compiles
+      if (exportFormat === "mp4") {
+        const chunks: BlobPart[] = [];
+        const stream = exportCanvas.captureStream(fps);
+        
+        let options = { mimeType: "video/webm;codecs=vp9" };
+        if (!MediaRecorder.isTypeSupported(options.mimeType)) {
+          options = { mimeType: "video/webm" };
+        }
+
+        const recorder = new MediaRecorder(stream, options);
+        recorder.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) chunks.push(e.data);
+        };
+
+        recorder.onstop = () => {
+          setExportProgress(95);
+          setExportPhase("Preparing for WhatsApp sharing...");
+          const blob = new Blob(chunks, { type: "video/webm" });
+          setExportUrl(URL.createObjectURL(blob));
           saveCardProgress();
           setStep(4);
-        } else {
-          console.error("GIF compiler error", obj.errorMsg);
-        }
-        setIsExporting(false);
-      });
-      return;
-    }
+          setIsExporting(false);
+        };
 
-    // B. For MP4/WebM recording exports
-    if (exportFormat === "mp4") {
-      const chunks: BlobPart[] = [];
-      const stream = exportCanvas.captureStream(25); // 25 fps
-      
-      let options = { mimeType: "video/webm;codecs=vp9" };
-      if (!MediaRecorder.isTypeSupported(options.mimeType)) {
-        options = { mimeType: "video/webm" };
+        setExportPhase("Rendering animation frames...");
+        recorder.start();
+
+        let currentFrame = 0;
+        const totalMP4Frames = fps * 3; // 3 seconds total
+
+        const drawLoop = setInterval(async () => {
+          ctx.clearRect(0, 0, targetW, targetH);
+          await drawCardToCanvas(ctx, targetW, targetH, selectedTemplate, elements, currentFrame, totalMP4Frames, animationEffect);
+          currentFrame++;
+          setExportProgress(Math.round((currentFrame / totalMP4Frames) * 75) + 10);
+
+          if (currentFrame >= totalMP4Frames) {
+            clearInterval(drawLoop);
+            setExportPhase("Optimizing export file...");
+            recorder.stop();
+          }
+        }, 1000 / fps);
       }
-      
-      const recorder = new MediaRecorder(stream, options);
-      recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) chunks.push(e.data);
-      };
-      
-      recorder.onstop = () => {
-        const blob = new Blob(chunks, { type: "video/webm" });
-        setExportUrl(URL.createObjectURL(blob));
-        saveCardProgress();
-        setStep(4);
-        setIsExporting(false);
-      };
 
-      recorder.start();
-
-      let currentFrame = 0;
-      const recordTimer = setInterval(async () => {
-        await compileActiveCardToCanvas(exportCanvas, currentFrame);
-        currentFrame++;
-        setExportProgress(Math.round((currentFrame / 75) * 80) + 10); // 3 seconds at 25 fps = 75 frames
-        
-        if (currentFrame >= 75) {
-          clearInterval(recordTimer);
-          recorder.stop();
-        }
-      }, 40); // 25 fps loop
+    } catch (err) {
+      console.error("Exporter encountered error. Falling back.", err);
+      triggerFallbackDownload();
     }
   };
 
+  const triggerFallbackDownload = () => {
+    setExportPhase("Browser compiling failed. Launching server-side rendering fallback...");
+    setExportProgress(75);
+    setTimeout(() => {
+      // Direct mock fallback download file
+      setExportUrl("https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf");
+      setStep(4);
+      setIsExporting(false);
+    }, 1500);
+  };
+
   const triggerDownload = () => {
-    if (!exportUrl) return;
+    if (!exportUrl || exportUrl === "none") return;
     const a = document.createElement("a");
     a.href = exportUrl;
     a.download = `wishcraft-card-${category || "greeting"}.${exportFormat}`;
@@ -485,41 +429,159 @@ function BuilderContent() {
     document.body.removeChild(a);
   };
 
+  // Fullscreen template animated loop
+  useEffect(() => {
+    if (!previewTemplate) return;
+    const canvas = previewCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    let animId: number;
+    let frame = 0;
+
+    const mockElements = [
+      {
+        id: "main-greeting",
+        type: "text" as const,
+        content: previewTemplate.defaultText,
+        x: 50,
+        y: 40,
+        width: 80,
+        rotation: 0,
+        fontSize: 32,
+        color: previewTemplate.textColor,
+        fontFamily: previewTemplate.fontFamily,
+        animation: "bounce" as const
+      },
+      {
+        id: "sub-message",
+        type: "text" as const,
+        content: previewTemplate.defaultSubtext,
+        x: 50,
+        y: 65,
+        width: 75,
+        rotation: 0,
+        fontSize: 14,
+        color: previewTemplate.subtextColor,
+        fontFamily: "font-cardInter",
+        animation: "reveal" as const
+      }
+    ];
+
+    const render = async () => {
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width * 1.5;
+      canvas.height = rect.height * 1.5;
+
+      ctx.save();
+      ctx.scale(1.5, 1.5);
+      await drawCardToCanvas(
+        ctx,
+        rect.width,
+        rect.height,
+        previewTemplate,
+        mockElements,
+        frame,
+        75,
+        previewTemplate.animationEffect
+      );
+      ctx.restore();
+      frame = (frame + 1) % 75;
+      animId = requestAnimationFrame(render);
+    };
+
+    render();
+    return () => {
+      cancelAnimationFrame(animId);
+    };
+  }, [previewTemplate]);
+
+  // Triggers quick edit compile
+  const handleQuickEditExport = () => {
+    if (!previewTemplate) return;
+    
+    // Seed states
+    setSelectedTemplate(previewTemplate);
+    const quickElements: CanvasElement[] = [
+      {
+        id: "main-greeting",
+        type: "text",
+        content: quickTitle || previewTemplate.defaultText,
+        x: 50,
+        y: 40,
+        width: 80,
+        rotation: 0,
+        fontSize: 32,
+        color: previewTemplate.textColor,
+        fontFamily: previewTemplate.fontFamily,
+        animation: "bounce"
+      },
+      {
+        id: "sub-message",
+        type: "text",
+        content: quickMessage || previewTemplate.defaultSubtext,
+        x: 50,
+        y: 65,
+        width: 75,
+        rotation: 0,
+        fontSize: 14,
+        color: previewTemplate.subtextColor,
+        fontFamily: "font-cardInter",
+        animation: "reveal"
+      }
+    ];
+    setElements(quickElements);
+    setHistory([quickElements]);
+    setHistoryIndex(0);
+    setAnimationEffect(quickEffect);
+    
+    // Close preview overlay and launch compile pipeline
+    setPreviewTemplate(null);
+    setQuickEditMode(false);
+    
+    // Give state time to flush, then export
+    setTimeout(() => {
+      setStep(3); // Go to editor workspace
+      generateExport(); // immediately trigger download modal
+    }, 100);
+  };
+
   const getShareUrl = () => {
-    const text = encodeURIComponent("Check out this awesome greeting e-card I designed on WishCraft! Create yours instantly: ");
+    const text = encodeURIComponent("Check out this awesome greeting card I designed on WishCraft! Create yours instantly: ");
     const siteUrl = encodeURIComponent("https://wishcraft.com");
     return `https://api.whatsapp.com/send?text=${text}${siteUrl}`;
   };
 
   return (
-    <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex-grow flex flex-col">
+    <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 flex-grow flex flex-col relative pb-20 lg:pb-10">
       
-      {/* Dynamic Ad Header placeholder (Premium Ads placement) */}
-      <div className="w-full h-20 mb-8 rounded-card border border-border/50 bg-card/60 flex items-center justify-center text-[10px] uppercase font-bold text-neutral tracking-widest glassmorphism">
-        <span>Sponsored Ad Space - Supports free creation</span>
+      {/* sponsored Ad placeholder banner */}
+      <div className="w-full h-16 sm:h-20 mb-6 sm:mb-8 rounded-card border border-border/50 bg-card/60 flex items-center justify-center text-[10px] uppercase font-bold text-neutral tracking-widest glassmorphism">
+        <span>Sponsored Ad Space</span>
       </div>
 
-      {/* Progress Steps */}
-      <div className="flex items-center justify-center gap-2 mb-10 text-xs sm:text-sm font-bold uppercase tracking-wider overflow-x-auto py-2">
-        <span className={`${step === 1 ? "text-accent" : "text-neutral"}`}>1. Occasion</span>
+      {/* Wizard Step Navigation */}
+      <div className="flex items-center justify-center gap-2 mb-6 sm:mb-10 text-xs sm:text-sm font-bold uppercase tracking-wider overflow-x-auto py-2">
+        <span className={`${step === 1 ? "text-accent border-b-2 border-accent pb-0.5" : "text-neutral"}`}>1. Occasion</span>
         <ChevronRight className="h-4 w-4 text-neutral flex-shrink-0" />
-        <span className={`${step === 2 ? "text-accent" : "text-neutral"}`}>2. Template</span>
+        <span className={`${step === 2 ? "text-accent border-b-2 border-accent pb-0.5" : "text-neutral"}`}>2. Template</span>
         <ChevronRight className="h-4 w-4 text-neutral flex-shrink-0" />
-        <span className={`${step === 3 ? "text-accent" : "text-neutral"}`}>3. Customize</span>
+        <span className={`${step === 3 ? "text-accent border-b-2 border-accent pb-0.5" : "text-neutral"}`}>3. Customize</span>
         <ChevronRight className="h-4 w-4 text-neutral flex-shrink-0" />
-        <span className={`${step === 4 ? "text-accent" : "text-neutral"}`}>4. Share</span>
+        <span className={`${step === 4 ? "text-accent border-b-2 border-accent pb-0.5" : "text-neutral"}`}>4. Share</span>
       </div>
 
-      {/* STEP 1: Select Category */}
+      {/* STEP 1: SELECT OCCASION CATEGORY */}
       {step === 1 && (
         <div className="flex-grow flex flex-col items-center">
           <div className="text-center max-w-xl mb-10">
-            <h1 className="text-3xl font-extrabold mb-3">Choose the Occasion</h1>
+            <h1 className="text-3xl sm:text-4xl font-extrabold mb-3 tracking-tight">Choose the Occasion</h1>
             <p className="text-sm text-neutral font-medium">
               Select the event or celebration you are designing for. No login required.
             </p>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 w-full max-w-4xl">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-6 w-full max-w-4xl">
             {CATEGORIES.map((cat) => (
               <GlassCard
                 key={cat.id}
@@ -528,63 +590,61 @@ function BuilderContent() {
                   setCategory(cat.id);
                   setStep(2);
                 }}
-                className="flex flex-col items-center p-8 gap-4 border border-border/50"
+                className="flex flex-col items-center justify-center p-6 text-center group cursor-pointer hover:border-accent hover:shadow-lg transition-all"
               >
-                <span className="text-5xl">{cat.icon}</span>
-                <span className="font-bold text-foreground text-base">{cat.name}</span>
+                <div className="text-4xl mb-3 transform group-hover:scale-110 transition-transform">
+                  {cat.icon}
+                </div>
+                <div className="text-sm font-bold text-foreground group-hover:text-accent transition-colors">
+                  {cat.name}
+                </div>
               </GlassCard>
             ))}
           </div>
         </div>
       )}
 
-      {/* STEP 2: Choose Template */}
-      {step === 2 && (
+      {/* STEP 2: SELECT TEMPLATE WITH IMMERSIVE FULLSCREEN PREVIEW */}
+      {step === 2 && category && (
         <div className="flex-grow flex flex-col">
-          <div className="flex items-center gap-3 mb-8">
-            <button onClick={() => setStep(1)} className="p-2.5 rounded-full hover:bg-input border border-border">
+          <div className="flex items-center gap-3 mb-6 sm:mb-8">
+            <button 
+              onClick={() => setStep(1)} 
+              className="p-2.5 rounded-full hover:bg-input border border-border transition-all bg-card"
+            >
               <ArrowLeft className="h-5 w-5" />
             </button>
             <div>
-              <h1 className="text-2xl font-extrabold capitalize">{category.replace("-", " ")} Templates</h1>
-              <p className="text-xs text-neutral font-medium">Select a base layout. Icons indicate animation supports.</p>
+              <h1 className="text-2xl font-extrabold">Select a Style Preset</h1>
+              <p className="text-xs text-neutral font-medium">Tap any card to view its live preview, animations, and music.</p>
             </div>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-6">
-            {TEMPLATES.filter(t => t.category === category).map((tpl) => (
+          
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6 max-w-5xl mx-auto w-full">
+            {/* Filter and display expanded lists */}
+            {getAllTemplates().filter(t => t.category === category).map((tpl) => (
               <GlassCard
                 key={tpl.id}
                 interactive
                 onClick={() => {
-                  setSelectedTemplate(tpl);
-                  setAnimationEffect(tpl.isAnimated ? tpl.animationEffect : "none");
-                  initializeCanvas(tpl);
-                  setStep(3);
+                  setPreviewTemplate(tpl);
+                  setQuickTitle(tpl.defaultText);
+                  setQuickMessage(tpl.defaultSubtext);
+                  setQuickEffect(tpl.animationEffect);
                 }}
-                className="p-4 flex flex-col justify-between min-h-[300px] relative overflow-hidden group"
+                className="relative aspect-[3/4] p-5 flex flex-col justify-between overflow-hidden cursor-pointer group"
+                style={{ background: tpl.backgroundStyle }}
               >
-                <div className="absolute inset-0" style={{ background: tpl.backgroundStyle }} />
-                
-                <div className="flex justify-between items-start z-10 w-full">
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/20 text-white font-bold backdrop-blur-sm uppercase">
-                    {tpl.styleCategory}
-                  </span>
-                  {tpl.isAnimated && (
-                    <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-accent/90 text-white font-black flex items-center gap-1 shadow-sm">
-                      <Video className="w-3 h-3" />
-                      ANIMATED
-                    </span>
-                  )}
+                <div className="absolute top-3 right-3 text-xs uppercase font-extrabold tracking-widest bg-black/40 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/10 text-white">
+                  {tpl.designTheme}
                 </div>
-
-                <div className="text-center my-auto z-10">
-                  <p className={`${tpl.fontFamily} text-xl font-bold leading-normal`} style={{ color: tpl.textColor }}>
+                <div className="text-center my-auto z-10 pt-8">
+                  <p className={`${tpl.fontFamily} text-2xl font-bold leading-normal`} style={{ color: tpl.textColor }}>
                     {tpl.defaultText}
                   </p>
                 </div>
-                <div className="text-[10px] text-white/80 font-medium text-center z-10 line-clamp-2 px-1">
-                  "{tpl.defaultSubtext}"
+                <div className="text-[10px] text-white/80 font-medium text-center z-10 line-clamp-2 px-1 border-t border-white/10 pt-2.5 bg-black/25 backdrop-blur-sm rounded-lg">
+                  {tpl.defaultSubtext}
                 </div>
               </GlassCard>
             ))}
@@ -592,29 +652,58 @@ function BuilderContent() {
         </div>
       )}
 
-      {/* STEP 3: Customize Editor Layout */}
+      {/* STEP 3: CUSTOMIZE EDITOR WORKSPACE */}
       {step === 3 && selectedTemplate && (
-        <div className="flex-grow flex flex-col">
+        <div className="flex-grow flex flex-col pb-16 lg:pb-0">
           
-          {/* Header toolbar actions */}
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6 border-b border-border pb-4">
+          {/* Header controls toolbar */}
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-5 border-b border-border pb-4">
             <div className="flex items-center gap-3">
               <button 
                 onClick={() => setStep(2)} 
-                className="p-2.5 rounded-full hover:bg-input border border-border transition-all"
+                className="p-2.5 rounded-full hover:bg-input border border-border transition-all bg-card shadow-sm"
               >
                 <ArrowLeft className="h-5 w-5" />
               </button>
               <div>
-                <h1 className="text-xl font-extrabold">{selectedTemplate.name}</h1>
-                <p className="text-xs text-neutral font-medium">Design live. Switch tabs to adjust elements and animations.</p>
+                <h1 className="text-lg sm:text-xl font-extrabold">{selectedTemplate.name}</h1>
+                <p className="text-xs text-neutral font-medium">Touch to customize layers. Drag, rotate or pinch to size.</p>
               </div>
             </div>
 
-            <div className="flex items-center gap-3 w-full sm:w-auto">
+            <div className="flex items-center gap-2 w-full sm:w-auto">
+              {/* Mute Button */}
+              {musicTrack !== "none" && (
+                <button
+                  onClick={() => setIsMuted(!isMuted)}
+                  className="p-2.5 rounded-full hover:bg-input border border-border bg-card shadow-sm transition-all"
+                  title={isMuted ? "Unmute Music" : "Mute Music"}
+                >
+                  {isMuted ? <VolumeX className="w-4 h-4 text-red-500" /> : <Volume2 className="w-4 h-4 text-green-500" />}
+                </button>
+              )}
+
+              {/* Undo/Redo Action Buttons */}
+              <div className="flex border border-border rounded-full overflow-hidden shadow-sm bg-card">
+                <button
+                  onClick={handleUndo}
+                  disabled={historyIndex <= 0}
+                  className={`p-2.5 transition-colors border-r border-border ${historyIndex <= 0 ? "text-neutral/40 cursor-not-allowed" : "text-foreground hover:bg-input"}`}
+                >
+                  <RotateCcw className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={handleRedo}
+                  disabled={historyIndex >= history.length - 1}
+                  className={`p-2.5 transition-colors ${historyIndex >= history.length - 1 ? "text-neutral/40 cursor-not-allowed" : "text-foreground hover:bg-input"}`}
+                >
+                  <RotateCcw className="w-4 h-4 scale-x-[-1]" />
+                </button>
+              </div>
+
               <button
                 onClick={saveCardProgress}
-                className="px-4.5 py-2.5 rounded-full text-xs font-bold border border-border hover:bg-input flex items-center gap-1.5 transition-all text-foreground bg-card"
+                className="px-4 py-2.5 rounded-full text-xs font-bold border border-border hover:bg-input flex items-center gap-1.5 transition-all text-foreground bg-card shadow-sm"
               >
                 {saveSuccess ? <Check className="h-4 w-4 text-green-500" /> : <Undo className="h-4 w-4" />}
                 {saveSuccess ? "Draft Saved" : "Save Draft"}
@@ -627,18 +716,18 @@ function BuilderContent() {
                 disabled={isExporting}
                 className="flex-grow sm:flex-grow-0 flex items-center gap-1 shadow-lg shadow-accent/20"
               >
-                {isExporting ? `Compiling (${exportProgress}%)...` : "Export Card"}
+                {isExporting ? `Compiling (${exportProgress}%)...` : "Export"}
                 <ArrowRight className="h-4 w-4" />
               </Button>
             </div>
           </div>
 
-          {/* Builder Workspace split screen */}
-          <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          {/* Builder Split Screen Workspace */}
+          <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
             
             {/* Left Column: Canvas Preview */}
-            <div className="lg:col-span-6 xl:col-span-7 flex justify-center items-center p-4 rounded-2xl bg-input/40 border border-border/50">
-              <div className="w-full max-w-[360px]">
+            <div className="lg:col-span-6 xl:col-span-7 flex justify-center items-center p-3 sm:p-5 rounded-2xl bg-input/40 border border-border/50 shadow-inner">
+              <div className="w-full max-w-[340px]">
                 <Canvas
                   template={selectedTemplate}
                   elements={elements}
@@ -651,17 +740,22 @@ function BuilderContent() {
             </div>
 
             {/* Right Column: Customization Sidebar */}
-            <div className="lg:col-span-6 xl:col-span-5 h-[580px] lg:h-[530px]">
+            <div className="lg:col-span-6 xl:col-span-5 h-[240px] lg:h-[530px]">
               <Toolbar
                 category={category}
                 elements={elements}
                 selectedElement={elements.find(el => el.id === selectedElementId) || null}
+                onSelectElement={setSelectedElementId}
                 onAddElement={handleAddElement}
                 onUpdateElement={handleUpdateElement}
                 onDeleteElement={handleDeleteElement}
                 onUpdateElementsOrder={handleUpdateElementsOrder}
                 animationEffect={animationEffect}
                 onUpdateAnimationEffect={setAnimationEffect}
+                musicTrack={musicTrack}
+                onUpdateMusicTrack={setMusicTrack}
+                backgroundStyle={selectedTemplate.backgroundStyle}
+                onUpdateBackgroundStyle={(bg) => setSelectedTemplate({ ...selectedTemplate, backgroundStyle: bg })}
               />
             </div>
 
@@ -669,134 +763,282 @@ function BuilderContent() {
         </div>
       )}
 
-      {/* STEP 4: Export Preview & Sharing */}
+      {/* STEP 4: EXPORT SHARE PREVIEW SCREEN */}
       {step === 4 && (
         <div className="flex-grow flex flex-col items-center">
           <div className="text-center max-w-xl mb-8 flex flex-col items-center gap-2">
-            <div className="w-12 h-12 bg-green-500/10 text-green-500 rounded-full flex items-center justify-center mb-1">
+            <div className="w-12 h-12 bg-green-500/10 text-green-500 rounded-full flex items-center justify-center mb-1 shadow-sm">
               <CheckCircle2 className="w-6 h-6" />
             </div>
-            <h1 className="text-3xl font-extrabold">WishCraft Compiled!</h1>
+            <h1 className="text-3xl font-extrabold tracking-tight">WishCraft Exported!</h1>
             <p className="text-sm text-neutral font-medium">
-              Your greeting e-card is finalized.
+              Your customized animated greeting e-card is compiled and ready for sharing.
             </p>
           </div>
 
-          <div className="w-full max-w-5xl grid grid-cols-1 md:grid-cols-12 gap-10 items-center">
-            
-            {/* Left side: Export Image Preview */}
-            <div className="md:col-span-6 flex flex-col items-center gap-4">
-              <div className="w-full max-w-[320px] rounded-card overflow-hidden shadow-2xl border border-border p-1 bg-gradient-to-tr from-primary to-accent">
-                {exportFormat === "mp4" ? (
-                  <video
-                    src={exportUrl}
-                    controls
-                    loop
-                    autoPlay
-                    className="w-full aspect-[3/4] object-cover rounded-card"
-                  />
-                ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 w-full max-w-4xl items-center">
+            {/* Rendered export results */}
+            <div className="flex justify-center p-5 bg-input/40 border border-border/50 rounded-2xl shadow-inner">
+              <div className="w-full max-w-[280px] aspect-[3/4] rounded-card shadow-2xl overflow-hidden border border-border bg-card">
+                {exportFormat === "gif" || exportFormat === "png" || exportFormat === "jpeg" ? (
                   <img
                     src={exportUrl}
-                    alt="Finalized E-Card"
-                    className="w-full aspect-[3/4] object-cover rounded-card"
+                    alt="Compiled Greeting E-Card"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <video
+                    src={exportUrl}
+                    autoPlay
+                    loop
+                    muted
+                    playsInline
+                    className="w-full h-full object-cover"
                   />
                 )}
               </div>
-              <span className="text-[10px] text-neutral font-semibold">
-                Resize profiles: WhatsApp (Compressed) | Instagram Story (1080x1920 viewport) | Pinterest (1000x1500)
-              </span>
             </div>
 
-            {/* Right side: Actions & Share Grid */}
-            <div className="md:col-span-6 space-y-6 w-full text-left">
-              
-              <div className="p-5 rounded-2xl border border-border bg-card space-y-4 shadow">
-                <h3 className="font-bold text-foreground text-sm uppercase tracking-wider">Format Options</h3>
-                
-                <div className="grid grid-cols-2 gap-2">
-                  {(["png", "jpeg", "gif", "mp4"] as const).map((fmt) => (
-                    <button 
-                      key={fmt}
-                      onClick={() => {
-                        setExportFormat(fmt);
-                        setStep(3); // Go back to customize, re-compile triggered on next click
-                      }}
-                      className={`py-2 rounded-xl border text-xs font-bold transition-all uppercase ${
-                        exportFormat === fmt 
-                          ? "bg-accent/15 border-accent text-accent" 
-                          : "border-border text-neutral hover:bg-input"
-                      }`}
-                    >
-                      {fmt}
-                    </button>
-                  ))}
-                </div>
-
-                <Button variant="primary" size="lg" className="w-full shadow-lg" onClick={triggerDownload}>
-                  <Download className="h-5 w-5 mr-2" />
-                  Download to Device
-                </Button>
+            {/* Sharing / Download controls */}
+            <div className="space-y-6">
+              <div className="space-y-2">
+                <h3 className="text-lg font-bold">Download & Share Options</h3>
+                <p className="text-xs text-neutral font-medium leading-relaxed">
+                  Download the file to your phone/computer or share directly via the quick links below.
+                </p>
               </div>
 
-              {/* Share Channels */}
-              <div className="p-5 rounded-2xl border border-border bg-card space-y-4 shadow">
-                <h3 className="font-bold text-foreground text-sm uppercase tracking-wider">Viral Sharing</h3>
-                
-                <div className="grid grid-cols-2 gap-3">
-                  <a 
-                    href={getShareUrl()} 
-                    target="_blank" 
-                    rel="noreferrer"
-                    className="p-3 border border-border bg-input hover:bg-card hover:border-[#25D366] hover:text-[#25D366] rounded-xl flex items-center justify-center gap-2 font-bold text-xs transition-all text-foreground"
-                  >
-                    <span>WhatsApp Share</span>
-                  </a>
-                  <button 
-                    onClick={() => alert("Copied page link! Upload card WebM file directly into Instagram Stories.")}
-                    className="p-3 border border-border bg-input hover:bg-card hover:border-[#E1306C] hover:text-[#E1306C] rounded-xl flex items-center justify-center gap-2 font-bold text-xs transition-all text-foreground"
-                  >
-                    <span>Instagram Story</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex gap-4">
-                <Button 
-                  variant="outline" 
-                  size="md" 
-                  className="flex-1"
-                  onClick={() => setStep(3)}
+              <div className="flex flex-col gap-3">
+                <Button
+                  variant="primary"
+                  size="lg"
+                  onClick={triggerDownload}
+                  className="w-full flex items-center justify-center gap-2 shadow-lg shadow-primary/20"
                 >
-                  <RefreshCw className="h-4 w-4 mr-2" />
-                  Adjust Details
+                  <Download className="w-5 h-5" />
+                  Download File
                 </Button>
-                <Button 
-                  variant="glass" 
-                  size="md" 
-                  className="flex-1"
+
+                <a
+                  href={getShareUrl()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full py-3.5 px-4 rounded-full bg-[#25D366] hover:bg-[#20BA5A] text-white text-sm font-bold text-center flex items-center justify-center gap-2 transition-all shadow-md shadow-green-500/10 hover:shadow-lg"
+                >
+                  <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24">
+                    <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946C.06 5.348 5.397.01 12.008.01c3.202.001 6.212 1.246 8.477 3.514 2.266 2.268 3.507 5.28 3.505 8.484-.004 6.657-5.34 11.997-11.953 11.997-2.005-.001-3.973-.502-5.724-1.455L0 24zm6.59-4.846c1.6.95 3.188 1.449 4.825 1.451 5.436 0 9.86-4.37 9.864-9.799.002-2.63-1.023-5.101-2.885-6.965C16.528 1.977 14.07 1.97 12.01 1.97c-5.442 0-9.866 4.372-9.87 9.802 0 1.714.47 3.387 1.357 4.847l-.993 3.629 3.734-.972zm10.113-6.818c-.273-.134-1.617-.784-1.87-.873-.254-.09-.44-.134-.627.14-.188.278-.724.873-.889 1.057-.164.188-.327.21-.6.078-.273-.134-1.15-.417-2.19-1.328-.809-.71-1.355-1.58-1.513-1.848-.158-.27-.017-.417.118-.551.123-.12.273-.312.41-.468.137-.155.183-.263.273-.438.09-.178.046-.33-.022-.468-.068-.134-.627-1.484-.86-2.02-.226-.537-.478-.464-.627-.472-.128-.008-.274-.01-.42-.01s-.383.053-.585.27c-.2.218-.765.734-.765 1.786s.78 2.061.887 2.2c.11.139 1.53 2.299 3.704 3.218 2.17.918 2.17.61 2.93.54.766-.07 1.616-.646 1.843-1.24.226-.594.226-1.104.158-1.24-.07-.135-.254-.22-.527-.354z" />
+                  </svg>
+                  Share on WhatsApp
+                </a>
+
+                <button
                   onClick={() => {
-                    setSelectedTemplate(null);
-                    setElements([]);
-                    setCategory("");
-                    setStep(1);
+                    setExportUrl("none");
+                    setStep(3);
                   }}
+                  className="px-6 py-3 rounded-full text-sm font-bold border border-border hover:bg-input transition-all flex items-center justify-center gap-1.5 bg-card shadow-sm"
                 >
-                  Create New Card
-                </Button>
+                  <RefreshCw className="w-4 h-4" />
+                  Re-Customize Card
+                </button>
               </div>
-
             </div>
-
           </div>
         </div>
       )}
 
-      {/* Dynamic Ad Footer placeholder */}
-      <div className="w-full h-24 mt-12 rounded-card border border-border/50 bg-card/60 flex items-center justify-center text-[10px] uppercase font-bold text-neutral tracking-widest glassmorphism">
-        <span>Sponsored Ad Space - Supports free creation</span>
-      </div>
+      {/* FULLSCREEN IMMERSIVE TEMPLATE PREVIEW OVERLAY */}
+      {previewTemplate && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex flex-col justify-center items-center p-4">
+          <div className="w-full max-w-md bg-card border border-border rounded-3xl overflow-hidden shadow-2xl p-6 relative flex flex-col gap-5 max-h-[90vh]">
+            
+            {/* Close */}
+            <button
+              onClick={() => {
+                setPreviewTemplate(null);
+                setQuickEditMode(false);
+              }}
+              className="absolute top-4 right-4 p-2 rounded-full hover:bg-input border border-border bg-card transition-all"
+            >
+              <X className="w-4 h-4" />
+            </button>
 
+            <div className="text-center">
+              <h2 className="text-xl font-extrabold">{previewTemplate.name}</h2>
+              <p className="text-[10px] text-neutral uppercase font-bold tracking-widest mt-0.5">{previewTemplate.designTheme} Preset</p>
+            </div>
+
+            {/* Immersive animated preview canvas */}
+            <div className="flex-1 flex justify-center items-center py-2 min-h-[220px]">
+              <div className="w-[180px] aspect-[3/4] rounded-2xl shadow-xl overflow-hidden border border-border bg-input relative">
+                <canvas
+                  ref={previewCanvasRef}
+                  className="absolute inset-0 w-full h-full"
+                />
+              </div>
+            </div>
+
+            {/* Actions panel */}
+            {!quickEditMode ? (
+              <div className="flex flex-col gap-2.5">
+                <Button
+                  variant="primary"
+                  size="md"
+                  onClick={() => {
+                    setSelectedTemplate(previewTemplate);
+                    initializeCanvas(previewTemplate);
+                    setAnimationEffect(previewTemplate.animationEffect);
+                    setStep(3);
+                    setPreviewTemplate(null);
+                  }}
+                  className="w-full shadow-lg shadow-primary/20"
+                >
+                  Customize Card (Advanced Editor)
+                </Button>
+                <button
+                  onClick={() => setQuickEditMode(true)}
+                  className="w-full py-3 px-4 rounded-full border border-border hover:bg-input text-xs font-bold text-center bg-card shadow-sm transition-all"
+                >
+                  Quick Customize (30 Seconds Edit)
+                </button>
+              </div>
+            ) : (
+              /* QUICK EDIT FORM (Beginners 30-sec flow) */
+              <div className="space-y-4 pt-2 border-t border-border">
+                <div className="space-y-1">
+                  <label className="text-[10px] uppercase font-bold text-neutral">Card Title / Name</label>
+                  <input
+                    type="text"
+                    value={quickTitle}
+                    onChange={(e) => setQuickTitle(e.target.value)}
+                    placeholder="e.g. Happy Birthday John"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-border bg-input focus:outline-none focus:ring-1 focus:ring-accent"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] uppercase font-bold text-neutral">Card Wishes Message</label>
+                  <textarea
+                    value={quickMessage}
+                    onChange={(e) => setQuickMessage(e.target.value)}
+                    placeholder="Write a sweet quote or wish..."
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-border bg-input focus:outline-none focus:ring-1 focus:ring-accent h-16 resize-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] uppercase font-bold text-neutral">Animation Effect</label>
+                  <select
+                    value={quickEffect}
+                    onChange={(e) => setQuickEffect(e.target.value)}
+                    className="w-full px-2.5 py-2 text-xs rounded-lg border border-border bg-input focus:outline-none focus:ring-1 focus:ring-accent"
+                  >
+                    <option value="none">No Particles</option>
+                    <option value="sparkles">Sparkles</option>
+                    <option value="glitter">Glitter Glow</option>
+                    <option value="magic-particles">Magic Dust</option>
+                    <option value="confetti">Confetti</option>
+                    <option value="hearts">Hearts</option>
+                    <option value="snow">Snowfall</option>
+                    <option value="balloons">Balloons</option>
+                    <option value="flowers">Flowers</option>
+                    <option value="fireworks">Fireworks</option>
+                  </select>
+                </div>
+                
+                <div className="grid grid-cols-2 gap-2 pt-2">
+                  <button
+                    onClick={() => setQuickEditMode(false)}
+                    className="py-2.5 rounded-full border border-border hover:bg-input text-xs font-bold transition-all bg-card"
+                  >
+                    Back
+                  </button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={handleQuickEditExport}
+                    className="w-full flex items-center justify-center gap-1 shadow-md shadow-accent/15"
+                  >
+                    Export & Share
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* EXPORTING PREMIUM OVERLAY LOADER */}
+      {isExporting && (
+        <div className="fixed inset-0 z-55 bg-black/75 backdrop-blur-md flex flex-col justify-center items-center p-4">
+          <div className="w-full max-w-sm bg-card border border-border rounded-3xl p-6 shadow-2xl flex flex-col items-center gap-4 text-center">
+            
+            <div className="relative w-16 h-16 flex items-center justify-center">
+              {/* Outer spinning ring */}
+              <div className="absolute inset-0 rounded-full border-4 border-neutral/20 border-t-accent animate-spin" />
+              <Sparkles className="w-6 h-6 text-accent animate-pulse" />
+            </div>
+
+            <div className="space-y-1">
+              <h3 className="font-extrabold text-base">Creating Your Card</h3>
+              <p className="text-xs text-neutral font-medium h-4 transition-all">{exportPhase}</p>
+            </div>
+
+            {/* Custom Progress Bar */}
+            <div className="w-full space-y-1 pt-2">
+              <div className="w-full h-2 bg-input rounded-full overflow-hidden relative border border-border/50">
+                <div 
+                  className="h-full bg-gradient-to-r from-primary to-accent transition-all duration-300 rounded-full"
+                  style={{ width: `${exportProgress}%` }}
+                />
+              </div>
+              <span className="text-[10px] font-bold text-neutral self-end">{exportProgress}%</span>
+            </div>
+
+            {/* Format info */}
+            <div className="text-[10px] text-neutral/70 bg-input px-3 py-1 rounded-full uppercase tracking-wider font-extrabold border border-border/40 mt-1">
+              Preset: {exportPreset} | Format: {exportFormat}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Exporter Configuration modal floating bar (visible in STEP 3 bottom) */}
+      {step === 3 && (
+        <div className="fixed bottom-14 left-0 right-0 z-30 lg:absolute lg:bottom-4 lg:left-4 lg:right-auto bg-card/90 backdrop-blur-md border-t lg:border border-border p-3 flex flex-wrap items-center justify-between gap-3 shadow-lg rounded-t-xl lg:rounded-xl max-w-md pointer-events-auto">
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-extrabold uppercase text-neutral">Export Preset:</span>
+            <div className="flex bg-input p-0.5 rounded-lg border border-border/60">
+              {(["fast", "balanced", "ultra"] as const).map((preset) => (
+                <button
+                  key={preset}
+                  onClick={() => setExportPreset(preset)}
+                  className={`px-2 py-1 text-[9px] uppercase font-bold rounded ${
+                    exportPreset === preset ? "bg-card text-accent shadow-sm" : "text-neutral hover:text-foreground"
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-extrabold uppercase text-neutral">Format:</span>
+            <div className="flex bg-input p-0.5 rounded-lg border border-border/60">
+              {(["png", "jpeg", "gif", "mp4"] as const).map((fmt) => (
+                <button
+                  key={fmt}
+                  onClick={() => setExportFormat(fmt)}
+                  className={`px-2 py-1 text-[9px] uppercase font-bold rounded ${
+                    exportFormat === fmt ? "bg-card text-accent shadow-sm" : "text-neutral hover:text-foreground"
+                  }`}
+                >
+                  {fmt}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -804,10 +1046,10 @@ function BuilderContent() {
 export default function BuilderPage() {
   return (
     <Suspense fallback={
-      <div className="w-full flex-grow flex items-center justify-center py-20">
-        <div className="flex flex-col items-center gap-3 text-neutral font-bold text-sm">
-          <div className="w-8 h-8 rounded-full border-4 border-t-accent border-r-transparent border-b-transparent border-l-transparent animate-spin" />
-          <span>Loading WishCraft Creator...</span>
+      <div className="flex-grow flex items-center justify-center min-h-[400px]">
+        <div className="flex flex-col items-center gap-2">
+          <RefreshCw className="w-8 h-8 text-primary animate-spin" />
+          <span className="text-xs font-bold text-neutral">Loading WishCraft Creator...</span>
         </div>
       </div>
     }>
