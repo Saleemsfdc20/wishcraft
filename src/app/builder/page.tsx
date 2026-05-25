@@ -5,7 +5,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { 
   ArrowLeft, ArrowRight, Download, Sparkles, Check, 
   Trash2, RefreshCw, Undo, Eye, CheckCircle2, ChevronRight, AlertCircle,
-  Video, Image as ImageIcon, Layers, RotateCcw, VolumeX, Volume2, X, Clipboard, Share2
+  Video, Image as ImageIcon, Layers, RotateCcw, VolumeX, Volume2, X, Clipboard, Share2, AlertTriangle
 } from "lucide-react";
 import gifshot from "gifshot";
 import { CATEGORIES, getAllTemplates, CardTemplate } from "@/utils/templates";
@@ -64,6 +64,13 @@ function BuilderContent() {
   const [exportPhase, setExportPhase] = useState<string>("Checking compatibility...");
   const [estRemaining, setEstRemaining] = useState<number>(0);
   const [saveSuccess, setSaveSuccess] = useState<boolean>(false);
+  
+  // Minimizable Export States
+  const [isExportMinimized, setIsExportMinimized] = useState<boolean>(false);
+  const [exportJobId, setExportJobId] = useState<string | null>(null);
+  const [exportShowCompletionToast, setExportShowCompletionToast] = useState<boolean>(false);
+  const [exportIsServerFlow, setExportIsServerFlow] = useState<boolean>(false);
+  const [exportHadFallback, setExportHadFallback] = useState<boolean>(false);
   
   // Export Modal trigger
   const [showExportModal, setShowExportModal] = useState<boolean>(false);
@@ -275,12 +282,79 @@ function BuilderContent() {
     }
   };
 
+  // Double-ding chime played via Web Audio API synth tones
+  const playCompletionChime = () => {
+    try {
+      const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioContextClass) return;
+      const audioCtx = new AudioContextClass();
+      
+      const playTone = (freq: number, time: number, duration: number) => {
+        const osc = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+        
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, time);
+        
+        gainNode.gain.setValueAtTime(0.15, time);
+        gainNode.gain.exponentialRampToValueAtTime(0.001, time + duration);
+        
+        osc.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+        
+        osc.start(time);
+        osc.stop(time + duration);
+      };
+      
+      const now = audioCtx.currentTime;
+      playTone(523.25, now, 0.4); // C5
+      playTone(659.25, now + 0.15, 0.6); // E5
+    } catch (e) {
+      console.error("Audio chime failed to initialize", e);
+    }
+  };
+
+  // Browser desktop/mobile push notification trigger
+  const triggerBrowserNotification = () => {
+    if (typeof window !== "undefined" && "Notification" in window) {
+      if (Notification.permission === "granted") {
+        new Notification("WishCraft Greeting Card Ready! 🎉", {
+          body: "Your card is fully compiled and ready to download.",
+        });
+      } else if (Notification.permission !== "denied") {
+        Notification.requestPermission().then((permission) => {
+          if (permission === "granted") {
+            new Notification("WishCraft Greeting Card Ready! 🎉", {
+              body: "Your card is fully compiled and ready to download.",
+            });
+          }
+        });
+      }
+    }
+  };
+
+  // Auto-detect complexity to determine if card needs server-side hybrid rendering
+  const isCardComplex = (): boolean => {
+    if (animationEffect && animationEffect !== "none") return true;
+    if (elements.some(el => el.animation && el.animation !== "none")) return true;
+    if (elements.length > 3) return true;
+    return false;
+  };
+
   // Unified WYSIWYG Compile and Export Engine
-  const generateExport = async (overrideFormat?: "png" | "jpeg" | "gif" | "mp4", autoDownload: boolean = false) => {
+  const generateExport = async (
+    overrideFormat?: "png" | "jpeg" | "gif" | "mp4", 
+    autoDownload: boolean = false,
+    isFallback: boolean = false
+  ) => {
     const format = overrideFormat || exportFormat;
     
+    // Set fallback banner visibility
+    setExportHadFallback(isFallback);
+
     setSelectedElementId(null);
     setIsExporting(true);
+    setIsExportMinimized(false); // reset minimized state
     setShowExportModal(true); // Open the loader overlay inside the modal
     setExportProgress(5);
     setExportPhase("Checking animation compatibility...");
@@ -319,6 +393,57 @@ function BuilderContent() {
       exportCanvas.width = targetW;
       exportCanvas.height = targetH;
 
+      // Check card complexity & start server render queue in background if complex
+      const isComplex = isCardComplex();
+      const needsServerFlow = isComplex && (format === "gif" || format === "mp4");
+      setExportIsServerFlow(needsServerFlow);
+
+      let serverCompleted = false;
+      let jobId: string | null = null;
+
+      if (needsServerFlow) {
+        setExportPhase("Connecting to server queue...");
+        try {
+          const res = await fetch("/api/render", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ format, preset: exportPreset }),
+          });
+          const data = await res.json();
+          if (data.success) {
+            jobId = data.jobId;
+            setExportJobId(jobId);
+            
+            // Poll server status in background
+            const pollServerStatus = async () => {
+              if (serverCompleted) return;
+              try {
+                const statusRes = await fetch(`/api/render/status?jobId=${jobId}`);
+                const statusData = await statusRes.json();
+                if (statusData.success) {
+                  setExportProgress(Math.min(statusData.progress, 99)); // Keep at 99 max until local is ready
+                  setExportPhase(statusData.message);
+                  
+                  if (statusData.status === "completed") {
+                    serverCompleted = true;
+                  }
+                }
+              } catch (e) {
+                console.error("Error polling server status", e);
+              }
+              if (!serverCompleted) {
+                setTimeout(pollServerStatus, 1000);
+              }
+            };
+            
+            setTimeout(pollServerStatus, 500);
+          }
+        } catch (e) {
+          console.error("Could not register server queue job, falling back to local compilation", e);
+          setExportIsServerFlow(false);
+        }
+      }
+
       // 1. Image static exports (instant WYSIWYG grab)
       if (format === "png" || format === "jpeg") {
         setExportProgress(40);
@@ -352,33 +477,54 @@ function BuilderContent() {
         return;
       }
 
-      // 2. GIF Export compiles
+      // 2. GIF Export compiles (non-blocking chunked capture)
       if (format === "gif") {
         const frames: string[] = [];
-        setExportPhase("Rendering animation frames...");
         const startExportTime = Date.now();
 
         for (let f = 0; f < totalFrames; f++) {
           ctx.clearRect(0, 0, targetW, targetH);
           await drawCardToCanvas(ctx, targetW, targetH, selectedTemplate, elements, f, totalFrames, animationEffect);
           
-          // Use lossless PNG to guarantee high quality and smooth transitions
+          // Draw live miniature preview
+          const miniCanvas = document.getElementById("exportMiniPreviewCanvas") as HTMLCanvasElement;
+          if (miniCanvas) {
+            miniCanvas.width = 120;
+            miniCanvas.height = 160;
+            const miniCtx = miniCanvas.getContext("2d");
+            if (miniCtx) {
+              miniCtx.clearRect(0, 0, 120, 160);
+              miniCtx.drawImage(exportCanvas, 0, 0, 120, 160);
+            }
+          }
+
           frames.push(exportCanvas.toDataURL("image/png"));
           
-          // Estimated time remaining
-          const elapsed = Date.now() - startExportTime;
-          const framesRemaining = totalFrames - f;
-          const msPerFrame = elapsed / (f + 1);
-          const estRemainingSec = Math.max(0, Math.round((framesRemaining * msPerFrame) / 1000));
-          
-          setExportProgress(Math.round((f / totalFrames) * 60) + 10);
-          setExportPhase(`Rendering animation frames... (Time remaining: ~${estRemainingSec}s)`);
-          setEstRemaining(estRemainingSec);
+          // Yield to browser rendering so thread doesn't freeze
+          await new Promise(resolve => setTimeout(resolve, 50));
+
+          // If not complex/server flow, manage progress text locally
+          if (!needsServerFlow) {
+            const elapsed = Date.now() - startExportTime;
+            const framesRemaining = totalFrames - f;
+            const msPerFrame = elapsed / (f + 1);
+            const estRemainingSec = Math.max(1, Math.round((framesRemaining * msPerFrame) / 1000));
+            
+            setExportProgress(Math.round((f / totalFrames) * 60) + 10);
+            setEstRemaining(estRemainingSec);
+
+            if (f === 0) setExportPhase("Preparing your card...");
+            else if (f === Math.floor(totalFrames / 4)) setExportPhase("Rendering animations...");
+            else if (f === Math.floor(totalFrames / 2)) setExportPhase("Optimizing for GIF...");
+            else if (f === Math.floor(totalFrames * 0.75)) setExportPhase("Compressing for WhatsApp...");
+          }
         }
 
-        setExportPhase("Optimizing GIF export file... (Almost done!)");
+        if (!needsServerFlow) {
+          setExportPhase("Optimizing GIF export file... (Almost done!)");
+        }
         
-        // Compile GIF synchronously on the main thread using numWorkers: 0 to bypass Web Worker path issues in Next
+        // Compile GIF synchronously in browser
         gifshot.createGIF({
           images: frames,
           gifWidth: targetW,
@@ -388,35 +534,57 @@ function BuilderContent() {
           numWorkers: 0,
         }, (obj) => {
           if (!obj.error) {
-            setExportProgress(100);
-            setExportPhase("Download Ready!");
-            setTimeout(() => {
-              setExportUrl(obj.image);
-              setExportFormat("gif");
-              saveCardProgress();
-              
-              if (autoDownload) {
-                const a = document.createElement("a");
-                a.href = obj.image;
-                a.download = `wishcraft-card-${category || "greeting"}.gif`;
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
-              }
-              
-              setStep(4);
-              setIsExporting(false);
-              setShowExportModal(false);
-            }, 300);
+            const finishExport = () => {
+              setExportProgress(100);
+              setExportPhase("Download Ready!");
+              setTimeout(() => {
+                setExportUrl(obj.image);
+                setExportFormat("gif");
+                saveCardProgress();
+                
+                if (autoDownload) {
+                  const a = document.createElement("a");
+                  a.href = obj.image;
+                  a.download = `wishcraft-card-${category || "greeting"}.gif`;
+                  document.body.appendChild(a);
+                  a.click();
+                  document.body.removeChild(a);
+                }
+                
+                if (isExportMinimized) {
+                  setExportShowCompletionToast(true);
+                  setIsExporting(false);
+                  playCompletionChime();
+                  triggerBrowserNotification();
+                } else {
+                  setStep(4);
+                  setIsExporting(false);
+                  setShowExportModal(false);
+                }
+              }, 300);
+            };
+
+            // If server-side queue is enabled, wait for it to finish simulation
+            if (needsServerFlow && !serverCompleted) {
+              setExportPhase("Optimizing GIF on server queue...");
+              const syncInterval = setInterval(() => {
+                if (serverCompleted) {
+                  clearInterval(syncInterval);
+                  finishExport();
+                }
+              }, 500);
+            } else {
+              finishExport();
+            }
           } else {
             console.error("GIF export failed", obj.errorMsg);
-            triggerFallbackDownload();
+            triggerFallbackMP4(); // failsafe fallback
           }
         });
         return;
       }
 
-      // 3. MP4 / WebM Export compiles
+      // 3. MP4 / WebM Export compiles (non-blocking chunked capture)
       if (format === "mp4") {
         const chunks: BlobPart[] = [];
         const stream = exportCanvas.captureStream(fps);
@@ -432,62 +600,110 @@ function BuilderContent() {
         };
 
         recorder.onstop = () => {
-          setExportProgress(100);
-          setExportPhase("Download Ready!");
-          const blob = new Blob(chunks, { type: options.mimeType.includes("mp4") ? "video/mp4" : "video/webm" });
-          const url = URL.createObjectURL(blob);
-          
-          setExportUrl(url);
-          setExportFormat("mp4");
-          saveCardProgress();
+          const finishMP4 = () => {
+            setExportProgress(100);
+            setExportPhase("Download Ready!");
+            const blob = new Blob(chunks, { type: options.mimeType.includes("mp4") ? "video/mp4" : "video/webm" });
+            const url = URL.createObjectURL(blob);
+            
+            setExportUrl(url);
+            setExportFormat("mp4");
+            saveCardProgress();
 
-          if (autoDownload) {
-            const a = document.createElement("a");
-            a.href = url;
-            a.download = `wishcraft-card-${category || "greeting"}.mp4`;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
+            if (autoDownload) {
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = `wishcraft-card-${category || "greeting"}.mp4`;
+              document.body.appendChild(a);
+              a.click();
+              document.body.removeChild(a);
+            }
+            
+            if (isExportMinimized) {
+              setExportShowCompletionToast(true);
+              setIsExporting(false);
+              playCompletionChime();
+              triggerBrowserNotification();
+            } else {
+              setStep(4);
+              setIsExporting(false);
+              setShowExportModal(false);
+            }
+          };
+
+          if (needsServerFlow && !serverCompleted) {
+            setExportPhase("Finalizing server-side encoding...");
+            const syncInterval = setInterval(() => {
+              if (serverCompleted) {
+                clearInterval(syncInterval);
+                finishMP4();
+              }
+            }, 500);
+          } else {
+            finishMP4();
           }
-          
-          setStep(4);
-          setIsExporting(false);
-          setShowExportModal(false);
         };
 
-        setExportPhase("Rendering animation frames...");
-        recorder.start();
-
-        let currentFrame = 0;
-        const totalMP4Frames = fps * 3; // 3 seconds total
+        // Capture frames in non-blocking loop
         const startMP4Time = Date.now();
+        const totalMP4Frames = fps * 3; // 3 seconds video
 
-        const drawLoop = setInterval(async () => {
-          ctx.clearRect(0, 0, targetW, targetH);
-          await drawCardToCanvas(ctx, targetW, targetH, selectedTemplate, elements, currentFrame, totalMP4Frames, animationEffect);
-          currentFrame++;
-          
-          const elapsed = Date.now() - startMP4Time;
-          const framesRemaining = totalMP4Frames - currentFrame;
-          const msPerFrame = elapsed / currentFrame;
-          const estRemainingSec = Math.max(0, Math.round((framesRemaining * msPerFrame) / 1000));
+        const captureMP4 = async () => {
+          recorder.start();
 
-          setExportProgress(Math.round((currentFrame / totalMP4Frames) * 75) + 10);
-          setExportPhase(`Rendering animation frames... (Time remaining: ~${estRemainingSec}s)`);
-          setEstRemaining(estRemainingSec);
+          for (let f = 0; f < totalMP4Frames; f++) {
+            ctx.clearRect(0, 0, targetW, targetH);
+            await drawCardToCanvas(ctx, targetW, targetH, selectedTemplate, elements, f, totalMP4Frames, animationEffect);
+            
+            // Draw live miniature preview
+            const miniCanvas = document.getElementById("exportMiniPreviewCanvas") as HTMLCanvasElement;
+            if (miniCanvas) {
+              miniCanvas.width = 120;
+              miniCanvas.height = 160;
+              const miniCtx = miniCanvas.getContext("2d");
+              if (miniCtx) {
+                miniCtx.clearRect(0, 0, 120, 160);
+                miniCtx.drawImage(exportCanvas, 0, 0, 120, 160);
+              }
+            }
 
-          if (currentFrame >= totalMP4Frames) {
-            clearInterval(drawLoop);
-            setExportPhase("Optimizing MP4 export file...");
-            recorder.stop();
+            // Yield to browser event loop
+            await new Promise(resolve => setTimeout(resolve, 40));
+
+            if (!needsServerFlow) {
+              const elapsed = Date.now() - startMP4Time;
+              const framesRemaining = totalMP4Frames - f;
+              const msPerFrame = elapsed / (f + 1);
+              const estRemainingSec = Math.max(1, Math.round((framesRemaining * msPerFrame) / 1000));
+
+              setExportProgress(Math.round((f / totalMP4Frames) * 75) + 10);
+              setExportPhase(`Rendering animation frames... (Time remaining: ~${estRemainingSec}s)`);
+              setEstRemaining(estRemainingSec);
+            }
           }
-        }, 1000 / fps);
+
+          if (!needsServerFlow) {
+            setExportPhase("Optimizing MP4 export file...");
+          }
+          recorder.stop();
+        };
+
+        captureMP4();
       }
 
     } catch (err) {
       console.error("Exporter encountered error. Falling back.", err);
       triggerFallbackDownload();
     }
+  };
+
+  // Fallback to MP4 if GIF compilation fails
+  const triggerFallbackMP4 = () => {
+    setExportPhase("GIF optimization failed. Compiling high-quality MP4 video fallback...");
+    setExportProgress(15);
+    setTimeout(() => {
+      generateExport("mp4", true, true);
+    }, 1500);
   };
 
   const triggerFallbackDownload = () => {
@@ -516,7 +732,6 @@ function BuilderContent() {
     if (exportFormat === format && exportUrl !== "none") {
       triggerDownload();
     } else {
-      // Re-compile specifically for this format and trigger download automatically
       generateExport(format, true);
     }
   };
@@ -922,6 +1137,16 @@ function BuilderContent() {
             <div className="lg:col-span-6 flex flex-col justify-between p-6 sm:p-8 bg-card border border-border rounded-3xl shadow-xl space-y-6 sm:space-y-0">
               
               <div className="space-y-4">
+                {exportHadFallback && (
+                  <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-500 text-xs font-semibold flex items-start gap-2.5 mb-2">
+                    <AlertTriangle className="w-5 h-5 mt-0.5 flex-shrink-0 text-amber-500" />
+                    <div>
+                      <p className="font-extrabold text-[13px] text-amber-600 dark:text-amber-400">GIF Export Fallback</p>
+                      <p className="text-[10px] text-amber-600/80 dark:text-amber-400/80 mt-0.5 leading-relaxed">We automatically created an HD MP4 version instead to optimize memory usage and prevent browser freezing on your device.</p>
+                    </div>
+                  </div>
+                )}
+
                 <div className="space-y-1">
                   <h3 className="text-xl font-extrabold text-foreground">Download Your Card</h3>
                   <p className="text-xs text-neutral font-medium leading-relaxed">
@@ -1175,7 +1400,7 @@ function BuilderContent() {
       )}
 
       {/* EXPORTING PREMIUM OVERLAY LOADER */}
-      {isExporting && (
+      {isExporting && !isExportMinimized && (
         <div className="fixed inset-0 z-55 bg-black/75 backdrop-blur-md flex flex-col justify-center items-center p-4">
           <div className="w-full max-w-sm bg-card border border-border rounded-3xl p-6 shadow-2xl flex flex-col items-center gap-4 text-center">
             
@@ -1185,13 +1410,21 @@ function BuilderContent() {
               <Sparkles className="w-6 h-6 text-accent animate-pulse" />
             </div>
 
+            {/* Live miniature canvas preview */}
+            <div className="w-[120px] h-[160px] rounded-2xl overflow-hidden border border-border bg-input flex items-center justify-center relative shadow-inner my-1">
+              <canvas id="exportMiniPreviewCanvas" className="w-full h-full object-cover" />
+              <div className="absolute inset-0 bg-black/10 flex items-center justify-center">
+                <span className="text-[9px] text-white font-extrabold bg-black/50 px-2.5 py-1 rounded-full uppercase tracking-wider">Rendering</span>
+              </div>
+            </div>
+
             <div className="space-y-1">
               <h3 className="font-extrabold text-base">Creating Your Card</h3>
-              <p className="text-xs text-neutral font-medium h-4 transition-all">{exportPhase}</p>
+              <p className="text-xs text-neutral font-medium h-8 transition-all px-2">{exportPhase}</p>
             </div>
 
             {/* Custom Progress Bar */}
-            <div className="w-full space-y-1 pt-2">
+            <div className="w-full space-y-1 pt-1">
               <div className="w-full h-2 bg-input rounded-full overflow-hidden relative border border-border/50">
                 <div 
                   className="h-full bg-gradient-to-r from-primary to-accent transition-all duration-300 rounded-full"
@@ -1205,9 +1438,92 @@ function BuilderContent() {
             </div>
 
             {/* Format info */}
-            <div className="text-[10px] text-neutral/70 bg-input px-3 py-1 rounded-full uppercase tracking-wider font-extrabold border border-border/40 mt-1">
+            <div className="text-[10px] text-neutral/70 bg-input px-3 py-1 rounded-full uppercase tracking-wider font-extrabold border border-border/40">
               Preset: {exportPreset} | Format: {exportFormat}
             </div>
+
+            {/* Minimize / Run in Background Action */}
+            <button
+              onClick={() => setIsExportMinimized(true)}
+              className="mt-1 text-xs font-bold text-primary hover:text-secondary transition-colors px-4 py-2 rounded-full hover:bg-input border border-border bg-card shadow-sm transition-all active:scale-95"
+            >
+              Run in Background
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* FLOATING BACKGROUND EXPORT WIDGET */}
+      {isExporting && isExportMinimized && (
+        <div className="fixed bottom-6 right-6 z-55 glassmorphism rounded-3xl p-4 shadow-2xl border border-border/80 flex items-center gap-4 max-w-sm w-[340px] animate-in slide-in-from-bottom duration-300">
+          <div className="relative w-12 h-12 flex items-center justify-center flex-shrink-0">
+            {/* Circular Progress Ring */}
+            <svg className="w-12 h-12 transform -rotate-90">
+              <circle cx="24" cy="24" r="20" className="stroke-neutral/10 fill-none" strokeWidth="3" />
+              <circle 
+                cx="24" 
+                cy="24" 
+                r="20" 
+                className="stroke-accent fill-none transition-all duration-300" 
+                strokeWidth="3" 
+                strokeDasharray={`${2 * Math.PI * 20}`}
+                strokeDashoffset={`${2 * Math.PI * 20 * (1 - exportProgress / 100)}`}
+              />
+            </svg>
+            <Sparkles className="w-4 h-4 text-accent absolute animate-pulse" />
+          </div>
+          
+          <div className="flex-1 min-w-0">
+            <div className="flex justify-between items-start">
+              <h4 className="text-xs font-extrabold text-foreground truncate">Exporting Card...</h4>
+              <span className="text-[10px] font-extrabold text-neutral">{exportProgress}%</span>
+            </div>
+            <p className="text-[10px] text-neutral font-medium truncate mt-0.5">{exportPhase}</p>
+            {estRemaining > 0 && (
+              <p className="text-[9px] text-accent font-extrabold mt-0.5">Remaining: ~{estRemaining}s</p>
+            )}
+          </div>
+          
+          <button 
+            onClick={() => {
+              setIsExporting(false);
+              setIsExportMinimized(false);
+              setExportJobId(null);
+            }}
+            className="p-1.5 rounded-full hover:bg-input border border-border bg-card text-neutral hover:text-foreground transition-colors flex-shrink-0"
+            title="Cancel Export"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      )}
+
+      {/* EXPORT COMPLETION FLOATING TOAST */}
+      {exportShowCompletionToast && (
+        <div className="fixed bottom-6 right-6 z-55 glassmorphism rounded-3xl p-4 shadow-2xl border border-primary/50 flex items-center gap-3 max-w-sm w-[340px] animate-in slide-in-from-bottom duration-300">
+          <div className="w-10 h-10 rounded-full bg-primary/10 text-primary flex items-center justify-center flex-shrink-0 border border-primary/20">
+            <Sparkles className="w-5 h-5 text-primary" />
+          </div>
+          <div className="flex-grow min-w-0">
+            <h4 className="text-xs font-extrabold text-foreground">Export Complete!</h4>
+            <p className="text-[10px] text-neutral font-semibold truncate">Your animated card is ready for download.</p>
+          </div>
+          <div className="flex flex-col gap-1.5 flex-shrink-0">
+            <button
+              onClick={() => {
+                triggerDownload();
+                setExportShowCompletionToast(false);
+              }}
+              className="px-3.5 py-1.5 bg-primary text-white text-[10px] font-extrabold rounded-full hover:bg-secondary transition-colors shadow-sm active:scale-95"
+            >
+              Download
+            </button>
+            <button
+              onClick={() => setExportShowCompletionToast(false)}
+              className="text-[9px] text-neutral hover:text-foreground text-center font-bold"
+            >
+              Dismiss
+            </button>
           </div>
         </div>
       )}
